@@ -1,0 +1,14 @@
+# The sync deletes resources that aren't declared in these files, so it has to declare itself.
+[[resource_sync]]
+name = "homelab"
+[resource_sync.config]
+git_provider = "github.com"
+git_account = "alex9smith"
+repo = "alex9smith/homelab"
+branch = "main"
+resource_path = ["komodo"]
+delete = true
+# Variables and user groups live only in Komodo, because this repo is public.
+include_variables = false
+include_user_groups = false
+webhook_enabled = false

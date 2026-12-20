@@ -1,0 +1,4 @@
+[[server]]
+name = "home"
+[server.config]
+enabled = true

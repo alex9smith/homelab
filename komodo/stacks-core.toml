@@ -1,0 +1,15 @@
+# For status, logs and alerts only. Komodo can't redeploy itself, so update it by hand (see README.md).
+# Removing this entry makes the sync take Komodo's own containers down.
+[[stack]]
+name = "komodo"
+deploy = false
+tags = ["core"]
+[stack.config]
+server = "home"
+git_provider = "github.com"
+git_account = "alex9smith"
+repo = "alex9smith/homelab"
+branch = "main"
+run_directory = "stacks/komodo"
+file_paths = ["compose.yaml"]
+webhook_enabled = false
