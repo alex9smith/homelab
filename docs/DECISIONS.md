@@ -19,3 +19,15 @@ The `komodo` stack is in `komodo/stacks-core.toml` with `deploy = false`, for st
 ## 2026-12-20: the `komodo` stack creates the `ingress` network
 
 The plan had the `ingress` stack create it. Core joins this network, and Komodo has to be running before it can deploy the `ingress` stack, so the `komodo` stack creates it, with a fixed subnet. Other stacks list it as external.
+
+## 2026-12-20: CI uses exactly `/execute`, and the rest of Komodo's API stays with the wildcard Access application
+
+The plan had one Access application on `komodo.<DOMAIN>/execute*` that accepts only the CI service token. Komodo's UI sends its own actions to `/execute/<type>` on the same hostname, so every button that runs something would have been blocked.
+
+Komodo also accepts executions at `/execute` itself, with the type in the request body, and the UI doesn't use that. The CI application covers only `/execute`. Access paths also cover everything below them, so `/execute/*` is added to the wildcard application as a second hostname, which is more specific and keeps the UI on its normal login.
+
+## 2026-12-20: the `ingress` stack lists its Traefik files and always recreates its containers
+
+Komodo only checks the compose and env files for changes. Traefik's config is mounted from the repo, so a change to it alone wouldn't be pulled to the server. Every file in `stacks/ingress/traefik/` is therefore listed under `config_files` in `komodo/stacks-core.toml`, and a change restarts Traefik. Komodo doesn't accept a directory there, so adding an app means adding its route file to this list too.
+
+If the Resource Sync deploys the change first, it runs a plain `docker compose up`, which leaves Traefik running with its old static config, and Komodo then records the change as deployed. `force_recreate = true` prevents that. The cost is a few seconds without ingress on each deploy of this stack.

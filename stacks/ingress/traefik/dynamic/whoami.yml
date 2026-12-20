@@ -1,0 +1,11 @@
+http:
+  routers:
+    whoami:
+      rule: Host(`whoami.{{ env "DOMAIN" }}`)
+      entryPoints: [web]
+      service: whoami
+  services:
+    whoami:
+      loadBalancer:
+        servers:
+          - url: http://ingress-whoami-1:80

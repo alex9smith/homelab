@@ -1,0 +1,6 @@
+http:
+  routers:
+    traefik:
+      rule: Host(`traefik.{{ env "DOMAIN" }}`)
+      entryPoints: [web]
+      service: api@internal

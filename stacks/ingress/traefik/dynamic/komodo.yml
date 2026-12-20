@@ -1,0 +1,17 @@
+http:
+  routers:
+    komodo:
+      rule: Host(`komodo.{{ env "DOMAIN" }}`)
+      entryPoints: [web]
+      service: komodo
+  services:
+    komodo:
+      loadBalancer:
+        serversTransport: komodo
+        servers:
+          - url: http://komodo-core-1:9120
+  serversTransports:
+    komodo:
+      forwardingTimeouts:
+        # Core closes idle connections after 30s. Traefik has to close them first, or some requests get a 502.
+        idleConnTimeout: 20s

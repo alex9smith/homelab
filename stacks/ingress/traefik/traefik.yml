@@ -1,0 +1,18 @@
+entryPoints:
+  web:
+    address: ":80"
+    forwardedHeaders:
+      # The ingress network's subnet, set in stacks/komodo/compose.yaml. Trusts the client IP from cloudflared.
+      trustedIPs:
+        - 172.31.255.0/24
+
+providers:
+  file:
+    directory: /etc/traefik/dynamic
+    watch: true
+
+api:
+  dashboard: true
+
+accessLog:
+  format: json

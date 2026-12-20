@@ -18,9 +18,25 @@ The platform is being built in stages, so some of these don't exist yet.
 | `docs/`                          | Guides and decisions                                 |
 | `.github/workflows/validate.yml` | Checks run on every push and pull request            |
 
+## Setting up Cloudflare
+
+This is done by hand, once, before Komodo's first sync, because that sync starts the tunnel. Keep to this order, so that Access protects everything before the tunnel serves it. `<domain>` is the domain without a subdomain. Paths are in the Cloudflare dashboard.
+
+1. In DNS > Records, find the existing subdomains and note which are proxied (orange cloud). Don't change or delete them: they take priority over the wildcard record added in step 9. None may be called `komodo`, `grafana`, `traefik`, `whoami` or `nginx`.
+2. In Zero Trust > Integrations > Identity providers, add One-time PIN if it isn't listed.
+3. In Zero Trust > Access controls > Applications, create a self-hosted application for each proxied existing subdomain that doesn't already have one. Use its exact hostname and a policy with action Bypass that includes Everyone. Without this, the wildcard application in step 6 would put a login in front of it.
+4. In Zero Trust > Access controls > Service credentials > Service Tokens, create a token named `homelab-ci`. Save its Client ID and Client Secret in a password manager. The deploy job in GitHub Actions will use them.
+5. Create a self-hosted application named `homelab-ci` for `komodo.<domain>` with path `execute`. Give it one policy, with action Service Auth, that includes only the `homelab-ci` service token.
+6. Create a self-hosted application named `homelab` with a session duration of 24 hours or more, and one policy with action Allow that includes the emails of everyone who should have access. Give it both of these public hostnames:
+   - `*.<domain>`
+   - `komodo.<domain>` with path `execute/*`. Komodo's UI needs this, or its buttons are blocked by the application from step 5.
+7. In Networking > Tunnels, create a tunnel. Don't run the install command it shows. Copy the token from it (the long string starting `eyJ`), which is needed when setting up Komodo.
+8. On the tunnel's Routes tab, add one published application: subdomain `*`, your domain, and service URL `http://traefik:80`.
+9. In DNS > Records, check for a proxied CNAME record named `*` with target `<tunnel-id>.cfargotunnel.com`. Add it if it isn't there.
+
 ## Setting up Komodo
 
-This is done by hand, once. It needs Docker Compose v2.24 or newer.
+This is done by hand, once, after [setting up Cloudflare](#setting-up-cloudflare). It needs Docker Compose v2.24 or newer.
 
 1. On the server, clone this repo and create the env files:
 
@@ -67,11 +83,26 @@ This is done by hand, once. It needs Docker Compose v2.24 or newer.
 6. Log in with the admin username and password, and turn on TOTP on your profile page. Passkeys only work on Komodo's real URL, so they have to wait for ingress.
 7. On the Servers page, check that `home` is connected. It registers itself on the first start.
 8. In Settings > Providers, add a git account for `github.com` with username `alex9smith` and a fine-grained GitHub token. Give the token read-only Contents access to this repo and any private app repos.
-9. Create a Resource Sync named `homelab` in Git Repo mode:
-   - Account `alex9smith`, repo `alex9smith/homelab`, branch `main`, resource path `komodo`.
-   - Turn on Delete Unmatched Resources. Leave Managed, Sync Variables and Sync User Groups off, because this repo is public.
-   - Don't add its webhook to GitHub.
-10. Execute the sync. It adds the `komodo` stack and deletes the unused default builder.
+9. In Settings > Variables, create these variables. The first sync deploys ingress, which needs them.
+
+   | Variable       | Secret | Value                                      |
+   | -------------- | ------ | ------------------------------------------ |
+   | `DOMAIN`       | No     | The domain, without a subdomain            |
+   | `TUNNEL_TOKEN` | Yes    | The tunnel token from the Cloudflare setup |
+
+10. Create a Resource Sync named `homelab` in Git Repo mode:
+    - Account `alex9smith`, repo `alex9smith/homelab`, branch `main`, resource path `komodo`.
+    - Turn on Delete Unmatched Resources. Leave Managed, Sync Variables and Sync User Groups off, because this repo is public.
+    - Don't add its webhook to GitHub.
+11. Execute the sync. It adds the `komodo` stack, deploys the `ingress` stack and deletes the unused default builder.
+12. Check ingress:
+    - `https://whoami.<domain>` and `https://komodo.<domain>` load after an Access login. From now on, use that Komodo URL instead of the SSH tunnel.
+    - Every existing subdomain behaves as it did before.
+    - This returns a JSON error from Komodo, because it has no API key. Without the two `CF-Access` headers, Cloudflare blocks it instead.
+
+      ```sh
+      curl -i https://komodo.<domain>/execute --json '{}' -H 'CF-Access-Client-Id: <client ID>' -H 'CF-Access-Client-Secret: <client secret>'
+      ```
 
 After that, change Komodo resources in `komodo/`, not in the UI. The sync overwrites UI edits. Variables and secrets are the exception, and exist only in the Komodo UI.
 

@@ -13,3 +13,30 @@ branch = "main"
 run_directory = "stacks/komodo"
 file_paths = ["compose.yaml"]
 webhook_enabled = false
+
+[[stack]]
+name = "ingress"
+deploy = true
+tags = ["core"]
+[stack.config]
+server = "home"
+git_provider = "github.com"
+git_account = "alex9smith"
+repo = "alex9smith/homelab"
+branch = "main"
+run_directory = "stacks/ingress"
+file_paths = ["compose.yaml"]
+# List every file in stacks/ingress/traefik, or changes to it won't be deployed.
+config_files = [
+  { path = "traefik/traefik.yml", services = ["traefik"], requires = "Restart" },
+  { path = "traefik/dynamic/komodo.yml", services = ["traefik"], requires = "Restart" },
+  { path = "traefik/dynamic/traefik.yml", services = ["traefik"], requires = "Restart" },
+  { path = "traefik/dynamic/whoami.yml", services = ["traefik"], requires = "Restart" },
+]
+# A deploy started by the sync ignores "requires" above, so it has to recreate the containers (see docs/DECISIONS.md).
+force_recreate = true
+webhook_enabled = false
+environment = """
+DOMAIN = [[DOMAIN]]
+TUNNEL_TOKEN = [[TUNNEL_TOKEN]]
+"""

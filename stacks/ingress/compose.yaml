@@ -1,0 +1,32 @@
+services:
+  cloudflared:
+    image: cloudflare/cloudflared:2026.12.2
+    command: tunnel --no-autoupdate run
+    restart: unless-stopped
+    networks:
+      - ingress
+    environment:
+      TUNNEL_TOKEN: ${TUNNEL_TOKEN:?}
+
+  traefik:
+    image: traefik:v3.8.3
+    restart: unless-stopped
+    networks:
+      - ingress
+    volumes:
+      # Mount the directory, not the files: git replaces files when it pulls, which breaks file mounts.
+      - ./traefik:/etc/traefik:ro
+    environment:
+      DOMAIN: ${DOMAIN:?} # Used by the route files in traefik/dynamic
+
+  # Kept permanently, to check the whole path from Cloudflare to a container.
+  whoami:
+    image: traefik/whoami:v1.12.0
+    restart: unless-stopped
+    networks:
+      - ingress
+
+networks:
+  # Created by the komodo stack.
+  ingress:
+    external: true
