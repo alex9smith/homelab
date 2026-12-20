@@ -1,0 +1,11 @@
+http:
+  routers:
+    grafana:
+      rule: Host(`grafana.{{ env "DOMAIN" }}`)
+      entryPoints: [web]
+      service: grafana
+  services:
+    grafana:
+      loadBalancer:
+        servers:
+          - url: http://observability-grafana-1:3000

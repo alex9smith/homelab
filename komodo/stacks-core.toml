@@ -29,6 +29,7 @@ file_paths = ["compose.yaml"]
 # List every file in stacks/ingress/traefik, or changes to it won't be deployed.
 config_files = [
   { path = "traefik/traefik.yml", services = ["traefik"], requires = "Restart" },
+  { path = "traefik/dynamic/grafana.yml", services = ["traefik"], requires = "Restart" },
   { path = "traefik/dynamic/komodo.yml", services = ["traefik"], requires = "Restart" },
   { path = "traefik/dynamic/traefik.yml", services = ["traefik"], requires = "Restart" },
   { path = "traefik/dynamic/whoami.yml", services = ["traefik"], requires = "Restart" },
@@ -39,4 +40,35 @@ webhook_enabled = false
 environment = """
 DOMAIN = [[DOMAIN]]
 TUNNEL_TOKEN = [[TUNNEL_TOKEN]]
+"""
+
+[[stack]]
+name = "observability"
+deploy = true
+tags = ["core"]
+[stack.config]
+server = "home"
+git_provider = "github.com"
+git_account = "alex9smith"
+repo = "alex9smith/homelab"
+branch = "main"
+run_directory = "stacks/observability"
+file_paths = ["compose.yaml"]
+# List every config file in stacks/observability, or changes to it won't be deployed.
+config_files = [
+  { path = "alloy/config.alloy", services = ["alloy"], requires = "Restart" },
+  { path = "loki/loki.yaml", services = ["loki"], requires = "Restart" },
+  { path = "grafana/provisioning/alerting/rules.yaml", services = ["grafana"], requires = "Restart" },
+  { path = "grafana/provisioning/dashboards/apps-overview.json", services = ["grafana"], requires = "Restart" },
+  { path = "grafana/provisioning/dashboards/dashboards.yaml", services = ["grafana"], requires = "Restart" },
+  { path = "grafana/provisioning/dashboards/ingress.json", services = ["grafana"], requires = "Restart" },
+  { path = "grafana/provisioning/dashboards/platform.json", services = ["grafana"], requires = "Restart" },
+  { path = "grafana/provisioning/datasources/loki.yaml", services = ["grafana"], requires = "Restart" },
+]
+# As for ingress: a deploy started by the sync ignores "requires", so it has to recreate the containers.
+force_recreate = true
+webhook_enabled = false
+environment = """
+DOMAIN = [[DOMAIN]]
+GRAFANA_ADMIN_PASSWORD = [[GRAFANA_ADMIN_PASSWORD]]
 """

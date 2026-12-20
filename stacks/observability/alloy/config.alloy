@@ -1,0 +1,55 @@
+discovery.docker "all" {
+  host = "tcp://socket-proxy:2375"
+  // Only running containers are found, so a job that starts and exits between two refreshes is missed.
+  refresh_interval = "5s"
+}
+
+// Labels are limited to app, service, stream and level. Never make a label from something with many values, such as a path or ID.
+discovery.relabel "labels" {
+  targets = []
+
+  // The compose project, which is the Komodo stack name.
+  rule {
+    source_labels = ["__meta_docker_container_label_com_docker_compose_project"]
+    target_label  = "app"
+  }
+
+  rule {
+    source_labels = ["__meta_docker_container_label_com_docker_compose_service"]
+    target_label  = "service"
+  }
+
+  // Set by loki.source.docker, not by discovery.docker.
+  rule {
+    source_labels = ["__meta_docker_container_log_stream"]
+    target_label  = "stream"
+  }
+}
+
+loki.source.docker "all" {
+  host          = "tcp://socket-proxy:2375"
+  targets       = discovery.docker.all.targets
+  relabel_rules = discovery.relabel.labels.rules
+  forward_to    = [loki.process.parse.receiver]
+}
+
+loki.process "parse" {
+  // Colour codes, which Komodo uses, stop Loki from detecting the log level.
+  stage.decolorize {}
+
+  stage.json {
+    expressions = { level = "level" }
+  }
+
+  stage.labels {
+    values = { level = "" }
+  }
+
+  forward_to = [loki.write.local.receiver]
+}
+
+loki.write "local" {
+  endpoint {
+    url = "http://loki:3100/loki/api/v1/push"
+  }
+}

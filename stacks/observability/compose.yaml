@@ -1,0 +1,64 @@
+services:
+  # Read-only Docker API for Alloy. It allows only the requests Alloy makes, and nothing else can reach it.
+  socket-proxy:
+    image: wollomatic/socket-proxy:1.14.0
+    command:
+      - -listenip=0.0.0.0
+      - -allowfrom=alloy
+      - -allowHEAD=/_ping
+      - -allowGET=/v1\.[0-9]+/(containers/json|containers/[0-9a-f]+/(json|logs)|networks)
+    user: root # Owns the Docker socket on the host
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    restart: unless-stopped
+    networks:
+      - docker-api
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+
+  alloy:
+    image: grafana/alloy:v1.23.0
+    restart: unless-stopped
+    networks:
+      - default
+      - docker-api
+    volumes:
+      # Mount directories, not files: git replaces files when it pulls, which breaks file mounts.
+      - ./alloy:/etc/alloy:ro
+      - alloy-data:/var/lib/alloy/data
+
+  loki:
+    image: grafana/loki:3.7.11
+    command: -config.file=/etc/loki/loki.yaml
+    restart: unless-stopped
+    volumes:
+      - ./loki:/etc/loki:ro
+      - loki-data:/loki
+
+  grafana:
+    image: grafana/grafana:13.4.0
+    restart: unless-stopped
+    networks:
+      - default
+      - ingress
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - grafana-data:/var/lib/grafana
+    environment:
+      GF_SERVER_ROOT_URL: https://grafana.${DOMAIN:?}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?} # Only used on the first start
+
+networks:
+  docker-api:
+    internal: true
+  # Created by the komodo stack.
+  ingress:
+    external: true
+
+volumes:
+  alloy-data:
+  loki-data:
+  grafana-data:

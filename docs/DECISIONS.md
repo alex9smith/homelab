@@ -31,3 +31,24 @@ Komodo also accepts executions at `/execute` itself, with the type in the reques
 Komodo only checks the compose and env files for changes. Traefik's config is mounted from the repo, so a change to it alone wouldn't be pulled to the server. Every file in `stacks/ingress/traefik/` is therefore listed under `config_files` in `komodo/stacks-core.toml`, and a change restarts Traefik. Komodo doesn't accept a directory there, so adding an app means adding its route file to this list too.
 
 If the Resource Sync deploys the change first, it runs a plain `docker compose up`, which leaves Traefik running with its old static config, and Komodo then records the change as deployed. `force_recreate = true` prevents that. The cost is a few seconds without ingress on each deploy of this stack.
+
+The `observability` stack does the same for its Alloy, Loki and Grafana config.
+
+## 2026-12-20: the socket proxy is in the `observability` stack and uses a different image
+
+The plan put `socket-proxy` in the `ingress` stack, on the `observability_default` network. Only Alloy uses it, and the first sync deploys both stacks at the same time, so `ingress` could fail because that network didn't exist yet. It is now in the `observability` stack, on an internal network that only it and Alloy join.
+
+Tecnativa no longer publishes version tags for `docker-socket-proxy`, so the image is `wollomatic/socket-proxy`, which does. It also allows individual API paths rather than whole sections. Alloy can list containers and networks, inspect a container and read its logs. It can't use `EVENTS` or `INFO`, which the plan allowed but Alloy doesn't need, or copy files out of containers.
+
+## 2026-12-20: how the "no logs for 30 minutes" alert works
+
+A query for an app that has stopped logging returns nothing, so there is no value to alert on. The rule looks for apps that logged in the last 24 hours but not in the last 30 minutes. It fires 35 to 40 minutes after the last line, and clears when the app logs again or after 24 hours.
+
+- Stacks named `job-*` are left out, because they run and exit.
+- An app that is normally quiet also triggers it, for example `ingress` when nobody visits. Add such apps to the exclusion in `rules.yaml`.
+- A removed app triggers it until 24 hours after its last line.
+- It works per stack, so it misses one silent service in a stack that is still logging.
+
+## 2026-12-20: the Platform dashboard doesn't show scheduled Komodo runs
+
+Komodo Core logs the actions it receives through its UI and API, including deploys by homelab CI. It doesn't log the Procedures it starts on a schedule, or the steps inside a Procedure. The dashboard shows job runs through the container jobs' own logs instead. Komodo's UI has the full history.

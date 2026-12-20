@@ -1,0 +1,92 @@
+apiVersion: 1
+
+# To remove a rule, also add its uid to a deleteRules list here. Deleting it from this file isn't enough.
+groups:
+  - orgId: 1
+    name: errors
+    folder: Alerts
+    interval: 1m
+    rules:
+      - uid: app-errors
+        title: App is logging errors
+        condition: C
+        # Short enough for a burst of errors, long enough to ignore Loki restarting.
+        for: 2m
+        noDataState: OK
+        execErrState: Error
+        annotations:
+          summary: "{{ $labels.app }} logged more than 50 error lines in 5 minutes"
+        data:
+          - refId: A
+            datasourceUid: loki
+            relativeTimeRange:
+              from: 300
+              to: 0
+            model:
+              refId: A
+              queryType: instant
+              # Loki sets detected_level from a level field, or from the text of the line.
+              expr: sum by (app) (count_over_time({app=~".+"} | detected_level=~"error|critical|fatal" [5m]))
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              expression: A
+              reducer: last
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [50]
+
+  - orgId: 1
+    name: silence
+    folder: Alerts
+    interval: 5m
+    rules:
+      - uid: app-silent
+        title: App has stopped logging
+        condition: C
+        for: 5m
+        noDataState: OK
+        execErrState: Error
+        annotations:
+          summary: "{{ $labels.app }} logged nothing for 30 minutes"
+        data:
+          - refId: A
+            datasourceUid: loki
+            relativeTimeRange:
+              from: 86400
+              to: 0
+            model:
+              refId: A
+              queryType: instant
+              # Finds apps that logged in the last 24 hours but not in the last 30 minutes. Jobs run and exit, so they
+              # are left out. To leave out an app that is normally quiet, add it to the pattern: app!~"job-.+|<app>"
+              expr: >-
+                sum by (app) (count_over_time({app=~".+", app!~"job-.+"}[24h]))
+                unless
+                sum by (app) (count_over_time({app=~".+"}[30m]))
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              expression: A
+              reducer: last
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: B
+              conditions:
+                - evaluator:
+                    type: gt
+                    params: [0]

@@ -34,6 +34,8 @@ This is done by hand, once, before Komodo's first sync, because that sync starts
 8. On the tunnel's Routes tab, add one published application: subdomain `*`, your domain, and service URL `http://traefik:80`.
 9. In DNS > Records, check for a proxied CNAME record named `*` with target `<tunnel-id>.cfargotunnel.com`. Add it if it isn't there.
 
+If you later delete an existing subdomain's DNS record, delete its Bypass application from step 3 too. Otherwise, an app on this server that uses the same name would be public.
+
 ## Setting up Komodo
 
 This is done by hand, once, after [setting up Cloudflare](#setting-up-cloudflare). It needs Docker Compose v2.24 or newer.
@@ -83,26 +85,41 @@ This is done by hand, once, after [setting up Cloudflare](#setting-up-cloudflare
 6. Log in with the admin username and password, and turn on TOTP on your profile page. Passkeys only work on Komodo's real URL, so they have to wait for ingress.
 7. On the Servers page, check that `home` is connected. It registers itself on the first start.
 8. In Settings > Providers, add a git account for `github.com` with username `alex9smith` and a fine-grained GitHub token. Give the token read-only Contents access to this repo and any private app repos.
-9. In Settings > Variables, create these variables. The first sync deploys ingress, which needs them.
+9. In Settings > Variables, create these variables. The first sync deploys the stacks that need them.
 
-   | Variable       | Secret | Value                                      |
-   | -------------- | ------ | ------------------------------------------ |
-   | `DOMAIN`       | No     | The domain, without a subdomain            |
-   | `TUNNEL_TOKEN` | Yes    | The tunnel token from the Cloudflare setup |
+   | Variable                 | Secret | Value                                                                                                     |
+   | ------------------------ | ------ | --------------------------------------------------------------------------------------------------------- |
+   | `DOMAIN`                 | No     | The domain, without a subdomain                                                                           |
+   | `TUNNEL_TOKEN`           | Yes    | The tunnel token from the Cloudflare setup                                                                |
+   | `GRAFANA_ADMIN_PASSWORD` | Yes    | Generated with `openssl rand -hex 32` and saved in a password manager. Only used on Grafana's first start |
 
 10. Create a Resource Sync named `homelab` in Git Repo mode:
     - Account `alex9smith`, repo `alex9smith/homelab`, branch `main`, resource path `komodo`.
     - Turn on Delete Unmatched Resources. Leave Managed, Sync Variables and Sync User Groups off, because this repo is public.
     - Don't add its webhook to GitHub.
-11. Execute the sync. It adds the `komodo` stack, deploys the `ingress` stack and deletes the unused default builder.
+11. Execute the sync. It adds the `komodo` stack, deploys the `ingress` and `observability` stacks, and deletes the unused default builder.
 12. Check ingress:
     - `https://whoami.<domain>` and `https://komodo.<domain>` load after an Access login. From now on, use that Komodo URL instead of the SSH tunnel.
+    - On that URL, Pull Images on the `ingress` stack works. This shows that Access lets Komodo's buttons through.
     - Every existing subdomain behaves as it did before.
-    - This returns a JSON error from Komodo, because it has no API key. Without the two `CF-Access` headers, Cloudflare blocks it instead.
+    - This command returns a JSON error from Komodo, because it has no API key. It reads the two headers from the terminal, which keeps the secret out of the shell history.
 
       ```sh
-      curl -i https://komodo.<domain>/execute --json '{}' -H 'CF-Access-Client-Id: <client ID>' -H 'CF-Access-Client-Secret: <client secret>'
+      curl -i https://komodo.<domain>/execute --json '{}' -H @-
       ```
+
+      Enter these lines, then press Enter and Ctrl-D:
+
+      ```
+      CF-Access-Client-Id: <client ID>
+      CF-Access-Client-Secret: <client secret>
+      ```
+
+      Run it again and press Ctrl-D without entering anything. Cloudflare blocks it instead.
+
+13. Check logging. Open `https://grafana.<domain>` and log in as `admin` with `GRAFANA_ADMIN_PASSWORD`.
+    - In the Apps overview dashboard, the `App` dropdown lists every running stack, and choosing one shows its logs.
+    - The Ingress and Platform dashboards show data. In Platform, the homelab CI and container job panels stay empty until those exist.
 
 After that, change Komodo resources in `komodo/`, not in the UI. The sync overwrites UI edits. Variables and secrets are the exception, and exist only in the Komodo UI.
 
