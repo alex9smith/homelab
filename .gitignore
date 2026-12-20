@@ -4,3 +4,9 @@
 # IDE
 .vscode/
 *.swp
+
+# Working files
+docs/build_plan.md
+docs/build_progress.md
+.public-guard
+.claude/settings.local.json
