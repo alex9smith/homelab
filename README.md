@@ -14,27 +14,66 @@ The platform is being built in stages, so some of these don't exist yet.
 | `stacks/apps/<app>/`             | Compose files for third-party apps                   |
 | `jobs/<job>/`                    | Compose files for scheduled container jobs           |
 | `komodo/`                        | Komodo resources as TOML, applied by a Resource Sync |
+| `terraform/cloudflare/`          | Cloudflare Access, tunnel and wildcard DNS record    |
 | `scripts/`                       | Backup scripts and the public guard                  |
 | `docs/`                          | Guides and decisions                                 |
 | `.github/workflows/validate.yml` | Checks run on every push and pull request            |
 
 ## Setting up Cloudflare
 
-This is done by hand, once, before Komodo's first sync, because that sync starts the tunnel. Keep to this order, so that Access protects everything before the tunnel serves it. `<domain>` is the domain without a subdomain. Paths are in the Cloudflare dashboard.
+This is done once, before Komodo's first sync, because that sync starts the tunnel. Terraform in `terraform/cloudflare/` creates the Access applications, then the tunnel route and DNS record, so that Access protects everything before the tunnel serves it. Run it on your own machine, with Terraform 1.9 or newer.
 
-1. In DNS > Records, find the existing subdomains and note which are proxied (orange cloud). Don't change or delete them: they take priority over the wildcard record added in step 9. None may be called `komodo`, `grafana`, `traefik`, `whoami` or `nginx`.
-2. In Zero Trust > Integrations > Identity providers, add One-time PIN if it isn't listed.
-3. In Zero Trust > Access controls > Applications, create a self-hosted application for each proxied existing subdomain that doesn't already have one. Use its exact hostname and a policy with action Bypass that includes Everyone. Without this, the wildcard application in step 6 would put a login in front of it.
-4. In Zero Trust > Access controls > Service credentials > Service Tokens, create a token named `homelab-ci`. Save its Client ID and Client Secret in a password manager. The deploy job in GitHub Actions will use them.
-5. Create a self-hosted application named `homelab-ci` for `komodo.<domain>` with path `execute`. Give it one policy, with action Service Auth, that includes only the `homelab-ci` service token.
-6. Create a self-hosted application named `homelab` with a session duration of 24 hours or more, and one policy with action Allow that includes the emails of everyone who should have access. Give it both of these public hostnames:
-   - `*.<domain>`
-   - `komodo.<domain>` with path `execute/*`. Komodo's UI needs this, or its buttons are blocked by the application from step 5.
-7. In Networking > Tunnels, create a tunnel. Don't run the install command it shows. Copy the token from it (the long string starting `eyJ`), which is needed when setting up Komodo.
-8. On the tunnel's Routes tab, add one published application: subdomain `*`, your domain, and service URL `http://traefik:80`.
-9. In DNS > Records, check for a proxied CNAME record named `*` with target `<tunnel-id>.cfargotunnel.com`. Add it if it isn't there.
+In the Cloudflare dashboard:
 
-If you later delete an existing subdomain's DNS record, delete its Bypass application from step 3 too. Otherwise, an app on this server that uses the same name would be public.
+1. Open Zero Trust. If it asks, choose a team name and a plan. The Free plan is enough, but still asks for payment details.
+2. In Zero Trust > Integrations > Identity providers, check whether One-time PIN is listed.
+3. In DNS > Records, list the existing subdomains that are proxied (orange cloud). Terraform never changes their records, which take priority over its wildcard record. None may be called `komodo`, `grafana`, `traefik`, `whoami` or `nginx`. If there is already a record named `*`, stop and decide what to do with it, because `terraform apply` fails while it exists.
+4. Create an API token with a short expiry, limited to this account and domain:
+
+   | Scope   | Permission                 | Access |
+   | ------- | -------------------------- | ------ |
+   | Account | Access: Apps and Policies  | Edit   |
+   | Account | Access: Identity Providers | Edit   |
+   | Account | Access: Service Tokens     | Edit   |
+   | Account | Cloudflare Tunnel          | Edit   |
+   | Zone    | DNS                        | Edit   |
+
+Then, in a clone of this repo:
+
+1. Create the variables file:
+
+   ```sh
+   cd terraform/cloudflare
+   cp terraform.tfvars.example terraform.tfvars
+   ```
+
+2. Fill in `terraform.tfvars`, which is gitignored:
+   - In `existing_subdomains`, list every proxied subdomain from the dashboard, except any that already has its own Access application. Any you miss gets a login in front of it.
+   - Set `create_one_time_pin` to `false` if One-time PIN was already listed. Don't change it later, or Terraform deletes the login method it created.
+3. Run Terraform. The first command reads the API token without showing it or saving it in the shell history. Check the plan before you approve it: on the first run it should only add resources.
+
+   ```sh
+   read -rs CLOUDFLARE_API_TOKEN && export CLOUDFLARE_API_TOKEN
+   terraform init
+   terraform apply
+   ```
+
+4. Commit `.terraform.lock.hcl`, which `terraform init` creates. It contains only provider versions and checksums.
+5. Back up `terraform.tfstate` somewhere secure, such as a password manager, and again after each apply. It contains the tunnel token and the service token's secret in plain text, and Terraform can't manage these resources without it.
+
+These commands print the values that later steps need:
+
+| Command                                  | Used for                                            |
+| ---------------------------------------- | --------------------------------------------------- |
+| `terraform output -raw tunnel_token`     | `TUNNEL_TOKEN` in Komodo                            |
+| `terraform output -raw ci_client_id`     | The deploy job in GitHub Actions and testing Access |
+| `terraform output -raw ci_client_secret` | The same                                            |
+
+If you later delete an existing subdomain's DNS record, remove it from `existing_subdomains` and apply again. Otherwise, an app on this server that uses the same name would be public.
+
+The service token expires after a year. To renew it with the same ID and secret, change its `duration` in `access.tf` and apply.
+
+Before running `terraform destroy`, stop the `ingress` stack. Cloudflare doesn't delete a tunnel that is still connected.
 
 ## Setting up Komodo
 
@@ -90,7 +129,7 @@ This is done by hand, once, after [setting up Cloudflare](#setting-up-cloudflare
    | Variable                 | Secret | Value                                                                                                     |
    | ------------------------ | ------ | --------------------------------------------------------------------------------------------------------- |
    | `DOMAIN`                 | No     | The domain, without a subdomain                                                                           |
-   | `TUNNEL_TOKEN`           | Yes    | The tunnel token from the Cloudflare setup                                                                |
+   | `TUNNEL_TOKEN`           | Yes    | From `terraform output -raw tunnel_token`                                                                 |
    | `GRAFANA_ADMIN_PASSWORD` | Yes    | Generated with `openssl rand -hex 32` and saved in a password manager. Only used on Grafana's first start |
 
 10. Create a Resource Sync named `homelab` in Git Repo mode:
@@ -108,7 +147,7 @@ This is done by hand, once, after [setting up Cloudflare](#setting-up-cloudflare
       curl -i https://komodo.<domain>/execute --json '{}' -H @-
       ```
 
-      Enter these lines, then press Enter and Ctrl-D:
+      Enter these lines, with the `ci_client_id` and `ci_client_secret` Terraform outputs, then press Enter and Ctrl-D:
 
       ```
       CF-Access-Client-Id: <client ID>

@@ -52,3 +52,9 @@ A query for an app that has stopped logging returns nothing, so there is no valu
 ## 2026-12-20: the Platform dashboard doesn't show scheduled Komodo runs
 
 Komodo Core logs the actions it receives through its UI and API, including deploys by homelab CI. It doesn't log the Procedures it starts on a schedule, or the steps inside a Procedure. The dashboard shows job runs through the container jobs' own logs instead. Komodo's UI has the full history.
+
+## 2026-12-20: Cloudflare is set up with Terraform
+
+The plan had these as dashboard steps. `terraform/cloudflare/` now creates the same Access applications, service token, tunnel and wildcard DNS record, in an order that puts Access in place first. State stays on the machine that runs it, because it contains secrets and this repo is public. CI doesn't run Terraform.
+
+Choosing a Zero Trust team name and creating the API token are still done in the dashboard. Existing DNS records aren't in Terraform, so it can't change them.

@@ -1,0 +1,7 @@
+# Copy to terraform.tfvars, which is gitignored, and fill in the real values there.
+account_id          = "00000000000000000000000000000000"
+zone_id             = "00000000000000000000000000000000"
+domain              = "example.com"
+access_emails       = ["someone@example.com"]
+existing_subdomains = ["existing-one", "existing-two"]
+create_one_time_pin = true
