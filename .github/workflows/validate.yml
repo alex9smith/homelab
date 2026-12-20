@@ -1,0 +1,88 @@
+name: validate
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  config:
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Compose files
+        run: |
+          failed=0
+          while IFS= read -r file; do
+            echo "Checking $file"
+            # Give each variable without a default a dummy value: a path if its name looks like one, otherwise 1.
+            { grep -oE '\$(\{[A-Za-z_][A-Za-z0-9_]*(\}|:?\?)|[A-Za-z_][A-Za-z0-9_]*)' "$file" || true; } |
+              tr -d '${}:?' | sort -u |
+              sed -E -e '/(ROOT|DIR|DIRECTORY|PATH|LOCATION)$/s|$|=/tmp/dummy|' -e '/=/!s|$|=1|' > "$RUNNER_TEMP/dummy.env"
+            docker compose -f "$file" --env-file "$RUNNER_TEMP/dummy.env" config -q || failed=1
+          done < <(git ls-files 'stacks/*compose.yaml' 'jobs/*compose.yaml')
+          exit "$failed"
+
+      - name: Komodo TOML
+        run: |
+          python3 - <<'EOF'
+          import pathlib, sys, tomllib
+
+          failed = False
+          for path in sorted(pathlib.Path("komodo").glob("**/*.toml")):
+              print(f"Checking {path}")
+              try:
+                  tomllib.loads(path.read_text(encoding="utf-8"))
+              except ValueError as error:
+                  print(f"::error file={path}::{error}")
+                  failed = True
+          sys.exit(failed)
+          EOF
+
+      - name: Traefik and Grafana YAML
+        run: |
+          failed=0
+          for dir in stacks/ingress/traefik stacks/observability/grafana/provisioning; do
+            if [ -d "$dir" ]; then yamllint --strict "$dir" || failed=1; fi
+          done
+          exit "$failed"
+
+      - name: Public guard
+        run: scripts/public-guard.sh
+
+  renovate:
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Renovate config
+        if: hashFiles('renovate.json') != ''
+        env:
+          RENOVATE_VERSION: 45.44.5
+        run: npx --yes --package "renovate@$RENOVATE_VERSION" -- renovate-config-validator --strict --no-global renovate.json
+
+  gitleaks:
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Scan the full history
+        env:
+          GITLEAKS_VERSION: 8.30.1
+          GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+        run: |
+          archive="$RUNNER_TEMP/gitleaks.tar.gz"
+          curl -fsSL -o "$archive" "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          echo "$GITLEAKS_SHA256  $archive" | sha256sum --check
+          tar -xzf "$archive" -C "$RUNNER_TEMP" gitleaks
+          "$RUNNER_TEMP/gitleaks" git --redact --no-banner .
