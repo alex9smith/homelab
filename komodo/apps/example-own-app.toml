@@ -1,0 +1,23 @@
+# Template for an app with its own repo. To use it, follow docs/ADDING-AN-APP.md.
+#
+# [[stack]]
+# name = "my-app"
+# deploy = true
+# tags = ["own"]
+# [stack.config]
+# server = "home"
+# git_provider = "github.com"
+# git_account = "alex9smith"
+# repo = "alex9smith/my-app"
+# branch = "main"
+# file_paths = ["compose.yml"]
+# webhook_enabled = false
+# # Only for private images.
+# registry_provider = "ghcr.io"
+# registry_account = "alex9smith"
+# # To roll back, add a line such as: IMAGE_TAG = sha-1a2b3c4
+# environment = """
+# DATA_DIR = /srv/data/my-app
+# APP_URL = https://my-app.[[DOMAIN]]
+# DB_PASSWORD = [[MY_APP_DB_PASSWORD]]
+# """

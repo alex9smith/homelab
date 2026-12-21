@@ -18,3 +18,4 @@ docs/build_progress.md
 *.tfvars
 *.tfvars.json
 *.tfplan
+tfplan*

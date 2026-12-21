@@ -58,3 +58,25 @@ Komodo Core logs the actions it receives through its UI and API, including deplo
 The plan had these as dashboard steps. `terraform/cloudflare/` now creates the same Access applications, service token, tunnel and wildcard DNS record, in an order that puts Access in place first. State stays on the machine that runs it, because it contains secrets and this repo is public. CI doesn't run Terraform.
 
 Choosing a Zero Trust team name and creating the API token are still done in the dashboard. Existing DNS records aren't in Terraform, so it can't change them.
+
+## 2026-12-20: `cd-poll` deploys own apps every 5 minutes, instead of using Auto Update
+
+The plan had `cd-poll` run `BatchDeployStackIfChanged`, then `GlobalAutoUpdate` for stacks with Auto Update on. In Komodo v2.4.0, `GlobalAutoUpdate` reuses an image digest it looked up in the last 10 minutes, so a new `:main` image would go live 10 to 15 minutes after the push, not about 5.
+
+This is the plan's fallback for `cd-poll`, with one change. Its only stage runs `BatchDeployStack` on the own apps. Each deploy pulls the repo and runs `docker compose pull`, which always asks the registry, then `docker compose up -d`, which only recreates containers whose image or config changed. A separate `BatchPullStack` stage would pull every image twice, so it isn't used. Own-app stacks don't turn on Auto Update.
+
+- New images and compose file changes both go live within about 5 minutes.
+- Every image in an own app's compose file is checked every 5 minutes. Images that aren't the app's own, such as a database, use an exact version and `pull_policy: missing`, which also keeps Docker Hub's pull limits out of reach.
+- Komodo records a deploy for each own app every 5 minutes, even when nothing changed.
+
+## 2026-12-20: own apps' environments are changed, and rolled back, in their TOML files
+
+The plan was to roll back an own app by setting `IMAGE_TAG` in its environment in Komodo's UI. The Resource Sync overwrites UI edits, so the next sync would undo the rollback. `IMAGE_TAG` is set in `komodo/apps/<app>.toml` instead, and the sync applies it.
+
+## 2026-12-20: an own app is added in two commits
+
+`ingress` can't deploy until the new app's network exists. The sync deploys every changed stack at the same time, so the app is deployed first, and its route and network entry are added in a second commit.
+
+A Stack's `after` setting could order the two within one sync, but isn't used. With `after` listing the apps, the sync would redeploy `ingress` whenever one of them deploys through the sync, and its `force_recreate` cuts off every app for a few seconds each time. A failed app deploy would also stop `ingress` from deploying.
+
+When a server is rebuilt, one sync deploys everything, so `ingress` fails on that first run and the sync has to be run again. The README says so.

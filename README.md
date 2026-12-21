@@ -40,28 +40,43 @@ In the Cloudflare dashboard:
 
 Then, in a clone of this repo:
 
-1. Create the variables file:
+1. Create the variables file. `umask` makes the files you create in this terminal, including Terraform's state, readable only by you:
 
    ```sh
    cd terraform/cloudflare
+   umask 077
    cp terraform.tfvars.example terraform.tfvars
    ```
 
 2. Fill in `terraform.tfvars`, which is gitignored:
-   - In `existing_subdomains`, list every proxied subdomain from the dashboard, except any that already has its own Access application. Any you miss gets a login in front of it.
+   - The account ID and zone ID are in the API section of the domain's Overview page in the dashboard.
+   - In `existing_subdomains`, list every proxied subdomain from the dashboard, except any that already has its own Access application for the whole hostname, not just a path. Any you miss gets a login in front of it.
    - Set `create_one_time_pin` to `false` if One-time PIN was already listed. Don't change it later, or Terraform deletes the login method it created.
-3. Run Terraform. The first command reads the API token without showing it or saving it in the shell history. Check the plan before you approve it: on the first run it should only add resources.
+3. Run this, paste the API token and press Enter. The token isn't shown or saved in the shell history.
 
    ```sh
    read -rs CLOUDFLARE_API_TOKEN && export CLOUDFLARE_API_TOKEN
+   ```
+
+   Then run Terraform in the same terminal. Check the plan before you approve it: on the first run it should only add resources.
+
+   ```sh
    terraform init
    terraform apply
    ```
 
+   When apply has finished, run:
+
+   ```sh
+   unset CLOUDFLARE_API_TOKEN
+   ```
+
+   Run the `read` command again before any later apply, such as to renew the service token or remove a subdomain.
+
 4. Commit `.terraform.lock.hcl`, which `terraform init` creates. It contains only provider versions and checksums.
 5. Back up `terraform.tfstate` somewhere secure, such as a password manager, and again after each apply. It contains the tunnel token and the service token's secret in plain text, and Terraform can't manage these resources without it.
 
-These commands print the values that later steps need:
+These commands print the values that later steps need. Run them in `terraform/cloudflare/` on the machine where you ran `terraform apply`:
 
 | Command                                  | Used for                                            |
 | ---------------------------------------- | --------------------------------------------------- |
@@ -71,9 +86,9 @@ These commands print the values that later steps need:
 
 If you later delete an existing subdomain's DNS record, remove it from `existing_subdomains` and apply again. Otherwise, an app on this server that uses the same name would be public.
 
-The service token expires after a year. To renew it with the same ID and secret, change its `duration` in `access.tf` and apply.
+The service token expires after a year. To renew it with the same ID and secret, change its `duration` in `access.tf` to a different value, such as `8761h`, and apply.
 
-Before running `terraform destroy`, stop the `ingress` stack. Cloudflare doesn't delete a tunnel that is still connected.
+Stop the `ingress` stack before you change `domain` or run `terraform destroy`. Otherwise, changing `domain` could briefly leave apps without a login, and Cloudflare doesn't delete a tunnel that is still connected.
 
 ## Setting up Komodo
 
@@ -136,7 +151,7 @@ This is done by hand, once, after [setting up Cloudflare](#setting-up-cloudflare
     - Account `alex9smith`, repo `alex9smith/homelab`, branch `main`, resource path `komodo`.
     - Turn on Delete Unmatched Resources. Leave Managed, Sync Variables and Sync User Groups off, because this repo is public.
     - Don't add its webhook to GitHub.
-11. Execute the sync. It adds the `komodo` stack, deploys the `ingress` and `observability` stacks, and deletes the unused default builder.
+11. Execute the sync. It adds the `komodo` stack, deploys the `ingress` and `observability` stacks, and deletes the unused default builder. When rebuilding a server that already has apps in `komodo/apps/`, `ingress` fails on this first sync because the apps' networks don't exist yet. Run the sync again once the apps are running.
 12. Check ingress:
     - `https://whoami.<domain>` and `https://komodo.<domain>` load after an Access login. From now on, use that Komodo URL instead of the SSH tunnel.
     - On that URL, Pull Images on the `ingress` stack works. This shows that Access lets Komodo's buttons through.
@@ -160,11 +175,17 @@ This is done by hand, once, after [setting up Cloudflare](#setting-up-cloudflare
     - In the Apps overview dashboard, the `App` dropdown lists every running stack, and choosing one shows its logs.
     - The Ingress and Platform dashboards show data. In Platform, the homelab CI and container job panels stay empty until those exist.
 
+14. Run the `cd-poll` Procedure. It finishes without errors, and does nothing until there is an own app.
+
 After that, change Komodo resources in `komodo/`, not in the UI. The sync overwrites UI edits. Variables and secrets are the exception, and exist only in the Komodo UI.
 
 ### Updating Komodo
 
 Komodo can't redeploy itself. After its image versions change in this repo, run `git pull` in the clone on the server, then the command from step 3.
+
+## Adding and rolling back apps
+
+[docs/ADDING-AN-APP.md](docs/ADDING-AN-APP.md) explains how to add one of my own apps, and how to [roll it back](docs/ADDING-AN-APP.md#rolling-back) by setting `IMAGE_TAG`.
 
 ## Public guard
 

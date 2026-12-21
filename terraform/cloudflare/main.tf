@@ -13,4 +13,4 @@ terraform {
 provider "cloudflare" {}
 
 # The depends_on settings in this directory give this order, and destroy runs it in reverse:
-# Bypass applications, wildcard application, tunnel route, DNS record.
+# Bypass and CI applications, wildcard application, tunnel route, DNS record.

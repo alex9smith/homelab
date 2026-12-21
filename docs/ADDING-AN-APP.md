@@ -1,0 +1,153 @@
+# Adding an app
+
+This covers my own apps, which have their own repo. The app's CI builds an image, and Komodo checks every 5 minutes for new images and compose file changes on `main` and deploys them. The app repo needs no deploy step, webhook or Komodo key.
+
+The examples use an app called `my-app`. Its name becomes its Komodo stack name and its subdomain:
+
+- Use one lower-case name with no dots. Cloudflare's certificate, DNS record and Access login only cover one level of subdomain.
+- It can't be the name of an existing subdomain.
+- It will be visible in this public repo, even if the app's repo is private.
+
+## 1. Prepare the app's repo
+
+1. Add a workflow that tests the app, then builds and pushes its image. The repo name must be lower case.
+
+   ```yaml
+   # .github/workflows/build.yml
+   name: build
+
+   on:
+     push:
+       branches: [main]
+
+   # Builds one at a time, normally in push order, so that an older build is unlikely to replace a newer :main image.
+   concurrency:
+     group: build
+     queue: max
+
+   permissions:
+     contents: read
+     packages: write
+
+   jobs:
+     build:
+       runs-on: ubuntu-latest
+       steps:
+         - uses: actions/checkout@v7
+           with:
+             # Keeps the job's token, which can push packages, away from the tests.
+             persist-credentials: false
+
+         # Run the app's tests here, so that a failure stops the build.
+
+         - name: Get the short SHA
+           id: sha
+           run: echo "short=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+
+         - uses: docker/login-action@v4
+           with:
+             registry: ghcr.io
+             username: ${{ github.actor }}
+             password: ${{ github.token }}
+
+         - uses: docker/build-push-action@v7
+           with:
+             context: .
+             push: true
+             tags: |
+               ghcr.io/${{ github.repository }}:main
+               ghcr.io/${{ github.repository }}:sha-${{ steps.sha.outputs.short }}
+   ```
+
+2. Add a `compose.yml` that uses the image and has a healthcheck:
+
+   ```yaml
+   services:
+     web:
+       image: ghcr.io/alex9smith/my-app:${IMAGE_TAG:-main}
+       restart: unless-stopped
+       volumes:
+         - ${DATA_DIR:?}:/data
+       healthcheck:
+         # The command has to exist in the image.
+         test: ["CMD", "wget", "-qO-", "http://localhost:8080/health"]
+   ```
+
+   - Keep data in named volumes or under `/srv/data/<app>/`, never in a relative path such as `./data`. Komodo manages the folder the repo is cloned into.
+   - Don't publish ports or set `container_name` or `networks`. Traefik finds the app by its default container and network names.
+   - Komodo pulls every image in the file every 5 minutes. Give other images, such as a database, an exact version and `pull_policy: missing`, so that they are only pulled when that version changes.
+   - If the app needs its own URL, take it from the environment, such as `APP_URL`. Never write the domain into the app's repo.
+
+3. Protect `main` with a ruleset that blocks force pushes and deletion, because a push there deploys to the server. On GitHub's Free plan, this only works for public repos.
+4. Push, and check that the image appears under Packages on GitHub.
+
+New GHCR packages are private, even when the repo is public. Either make the package public, which can't be undone, or let Komodo log in: in Settings > Providers, add a registry account for `ghcr.io` with username `alex9smith` and a classic GitHub token with only the `read:packages` scope. GHCR doesn't accept fine-grained tokens. One account covers every app.
+
+If the repo is private, also check that the GitHub token on Komodo's git account can read it.
+
+## 2. Deploy the app
+
+1. In Komodo, under Settings > Variables, create each secret the app needs, named `<APP>_<KEY>`, such as `MY_APP_DB_PASSWORD`. Mark them as secret. Never put their values in this repo. For the app's URL, use `https://my-app.[[DOMAIN]]` in the environment, never the domain itself.
+2. Copy `komodo/apps/example-own-app.toml` to `komodo/apps/my-app.toml`, uncomment the Stack, change the names, and remove the settings the app doesn't need.
+3. In `komodo/procedures.toml`, add the stack name to the pattern in `cd-poll`, such as `"my-app, other-app"`. For the first own app, also set `schedule_enabled = true`.
+4. In `terraform/cloudflare/variables.tf`, add the name to the reserved list in `existing_subdomains` and to its error message. This stops it being given a Bypass application, which would make the app public. You don't need to run Terraform.
+5. Commit and push, then run the `homelab` sync in Komodo. Check that the app's stack is healthy.
+
+## 3. Add its route
+
+Do this after the app is running. The `ingress` stack can't deploy until the app's network exists.
+
+1. Add `stacks/ingress/traefik/dynamic/my-app.yml`. The container name is `<stack>-<service>-1`, and the port is the one the app listens on:
+
+   ```yaml
+   http:
+     routers:
+       my-app:
+         rule: Host(`my-app.{{ env "DOMAIN" }}`)
+         entryPoints: [web]
+         service: my-app
+     services:
+       my-app:
+         loadBalancer:
+           servers:
+             - url: http://my-app-web-1:8080
+   ```
+
+2. In `stacks/ingress/compose.yaml`, add `my-app_default` to the `traefik` service's `networks`, and to the `networks` at the end of the file:
+
+   ```yaml
+   networks:
+     my-app_default:
+       external: true
+   ```
+
+3. In `komodo/stacks-core.toml`, add the route file to the `ingress` stack's `config_files`:
+
+   ```toml
+   { path = "traefik/dynamic/my-app.yml", services = ["traefik"], requires = "Restart" },
+   ```
+
+4. Commit and push, then run the `homelab` sync again. Every app is unreachable for a few seconds while `ingress` restarts. The app is then live at `my-app.<domain>` behind the Access login, with no change in Cloudflare.
+
+## Changing the app
+
+- **Code and compose file:** push to the app's `main`. A compose file change is live within about 5 minutes, and a new image within about 5 minutes of CI finishing. If one commit changes both, the new compose file may run with the old image until the next check.
+- **Environment:** edit `komodo/apps/my-app.toml`, push and run the `homelab` sync. `cd-poll` doesn't read this repo.
+- **A secret's value:** change the variable in Komodo. The next `cd-poll` run deploys it, or deploy the stack from its page.
+
+## Rolling back
+
+To go back to an earlier image:
+
+1. Find its `sha-` tag under Packages on GitHub.
+2. Add it to the `environment` in `komodo/apps/my-app.toml`:
+
+   ```
+   IMAGE_TAG = sha-1a2b3c4
+   ```
+
+3. Commit and push, then run the `homelab` sync.
+
+The app stays on that image until you remove the line and sync again, because `cd-poll` pulls the pinned tag, which never changes. Compose file changes on `main` still deploy. Don't set `IMAGE_TAG` in Komodo's UI, because the next sync removes it.
+
+If the compose file has to go back too, run `git revert` in the app's repo and push instead. CI then builds a new `:main` image.
