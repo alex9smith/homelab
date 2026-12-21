@@ -38,7 +38,13 @@ resource "cloudflare_zero_trust_access_application" "homelab_ci" {
   account_id = var.account_id
   name       = "homelab-ci"
   type       = "self_hosted"
-  domain     = "komodo.${var.domain}/execute"
+
+  # Komodo takes the request type in the body on these bare paths, which its UI doesn't use.
+  # The deploy job starts homelab-deploy on /execute and reads its result on /read.
+  destinations = [
+    { type = "public", uri = "komodo.${var.domain}/execute" },
+    { type = "public", uri = "komodo.${var.domain}/read" },
+  ]
 
   policies = [{
     name = "homelab-ci"
@@ -58,8 +64,9 @@ resource "cloudflare_zero_trust_access_application" "homelab" {
 
   destinations = [
     { type = "public", uri = "*.${var.domain}" },
-    # Komodo's UI needs this, or its buttons are blocked by the homelab-ci application.
+    # Komodo's UI uses these, which the homelab-ci application would otherwise block.
     { type = "public", uri = "komodo.${var.domain}/execute/*" },
+    { type = "public", uri = "komodo.${var.domain}/read/*" },
   ]
 
   policies = [{

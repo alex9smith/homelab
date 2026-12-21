@@ -1,0 +1,11 @@
+# Example third-party app: the official nginx image, serving its default page. It has no data to keep.
+services:
+  web:
+    image: nginx:1.29.8
+    restart: unless-stopped
+    healthcheck:
+      # Lets Komodo report the stack as unhealthy when nginx stops answering. Each check adds a line to its access log.
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://localhost/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3

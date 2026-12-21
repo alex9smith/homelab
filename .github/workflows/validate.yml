@@ -3,6 +3,8 @@ name: validate
 on:
   push:
   pull_request:
+  # Redeploys main from the Actions tab.
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -86,3 +88,128 @@ jobs:
           echo "$GITLEAKS_SHA256  $archive" | sha256sum --check
           tar -xzf "$archive" -C "$RUNNER_TEMP" gitleaks
           "$RUNNER_TEMP/gitleaks" git --redact --no-banner .
+
+  # Runs the homelab-deploy Procedure in Komodo once every check has passed on main, and waits for it to finish.
+  # Pull requests never deploy.
+  deploy:
+    needs: [config, renovate, gitleaks]
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-26.04
+    environment: production
+    permissions: {}
+    # Deploys run one at a time. Each job holds this until its run has finished, and the others wait in a queue.
+    # Without the queue, GitHub keeps only the last job to arrive, which may not be the newest commit's.
+    concurrency:
+      group: homelab-deploy
+      cancel-in-progress: false
+      queue: max
+    timeout-minutes: 30
+    steps:
+      - name: Run homelab-deploy
+        env:
+          KOMODO_URL: ${{ secrets.KOMODO_URL }}
+          KOMODO_API_KEY: ${{ secrets.KOMODO_API_KEY }}
+          KOMODO_API_SECRET: ${{ secrets.KOMODO_API_SECRET }}
+          CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
+          CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
+        run: |
+          missing=""
+          for name in KOMODO_URL KOMODO_API_KEY KOMODO_API_SECRET CF_ACCESS_CLIENT_ID CF_ACCESS_CLIENT_SECRET; do
+            if [ -z "${!name}" ]; then missing="$missing $name"; fi
+          done
+          if [ -n "$missing" ]; then
+            echo "::warning::Nothing was deployed, because the production environment doesn't have these secrets:$missing. See \"Deploying from GitHub\" in README.md."
+            exit 0
+          fi
+
+          # The headers go in a file, so the secrets aren't on curl's command line.
+          headers="$RUNNER_TEMP/headers"
+          response="$RUNNER_TEMP/response.json"
+          trap 'rm -f "$headers"' EXIT
+          (umask 077 && printf '%s\n' \
+            "CF-Access-Client-Id: $CF_ACCESS_CLIENT_ID" \
+            "CF-Access-Client-Secret: $CF_ACCESS_CLIENT_SECRET" \
+            "X-Api-Key: $KOMODO_API_KEY" \
+            "X-Api-Secret: $KOMODO_API_SECRET" > "$headers")
+
+          # Calls Komodo's API, with the path and the JSON body, and sets $status.
+          # A deploy that restarts ingress cuts the tunnel for a few seconds. Failures that mean the request didn't
+          # reach Komodo are retried for up to about 3 minutes: no connection, or Cloudflare or Traefik unable to
+          # reach the next hop. Reads are also retried after a timeout or a rate limit, which isn't safe for /execute,
+          # because the Procedure may have started.
+          # curl's and jq's error messages are never shown, because they can name the host, which isn't masked.
+          retryable() {
+            case "$2:$3" in
+              6:* | 7:* | 0:502 | 0:503 | 0:530) return 0 ;;
+              28:* | 0:504 | 0:429) [ "$1" = /read ] ;;
+              *) return 1 ;;
+            esac
+          }
+          call() {
+            local attempt
+            for attempt in 1 2 3 4 5 6; do
+              code=0
+              : > "$response"
+              status=$(curl -s -o "$response" -w '%{http_code}' --max-time 15 -H "@$headers" \
+                --json "$2" "${KOMODO_URL%/}$1" 2> /dev/null) || code=$?
+              retryable "$1" "$code" "$status" || return 0
+              echo "Komodo isn't reachable (curl exit $code, HTTP $status), attempt $attempt of 6"
+              if [ "$attempt" -lt 6 ]; then sleep 20; fi
+            done
+          }
+
+          # Never print a response: a Cloudflare page would show the hostname, and Komodo's errors can quote config.
+          fail() {
+            echo "::error::$1 (curl exit $code, HTTP $status)"
+            exit 1
+          }
+
+          # Waits up to 5 minutes for an earlier run, then up to 15 minutes for this one, which stays within the
+          # job's timeout even with retries. homelab-deploy normally takes a minute or two, longer when it pulls images.
+          deadline=$((SECONDS + 300))
+
+          # Komodo refuses a run while another is going, such as one started from its UI, so wait for that first.
+          while :; do
+            call /read '{"type": "GetProcedureActionState", "params": {"procedure": "homelab-deploy"}}'
+            jq -e 'has("running")' "$response" > /dev/null 2>&1 || fail "Couldn't read homelab-deploy's state from Komodo"
+            jq -e '.running' "$response" > /dev/null 2>&1 || break
+            if [ "$SECONDS" -ge "$deadline" ]; then fail "homelab-deploy was still running from an earlier start"; fi
+            echo "Waiting for an earlier run of homelab-deploy to finish"
+            sleep 10
+          done
+
+          # The Procedure deploys the head of main, not this commit. If main has moved on, the newer commit's own
+          # run deploys it once its checks pass, and this run mustn't deploy it before then.
+          # The repo is public, so this needs no token.
+          head=$(timeout 30 git ls-remote "https://github.com/$GITHUB_REPOSITORY.git" refs/heads/main 2> /dev/null | cut -f1) || true
+          if [ -z "$head" ]; then
+            echo "::error::Couldn't read the head of main from GitHub."
+            exit 1
+          fi
+          if [ "$head" != "$GITHUB_SHA" ]; then
+            echo "::notice::Not deployed, because main has moved on to a newer commit, whose own run deploys it."
+            exit 0
+          fi
+
+          call /execute '{"type": "RunProcedure", "params": {"procedure": "homelab-deploy"}}'
+          id=$(jq -er 'select(.operation == "RunProcedure") | ._id."$oid"' "$response" 2> /dev/null) ||
+            fail "Komodo didn't confirm that it started homelab-deploy. The run may have started anyway: check the Procedure's page in Komodo"
+          echo "Komodo started homelab-deploy. Its progress is on the Procedure's page in Komodo."
+          deadline=$((SECONDS + 900))
+
+          # Komodo replies once it has recorded the run, without waiting for it to finish, so poll the run.
+          while :; do
+            sleep 10
+            call /read "$(jq -nc --arg id "$id" '{type: "GetUpdate", params: {id: $id}}')"
+            jq -e 'has("status")' "$response" > /dev/null 2>&1 || fail "Couldn't read homelab-deploy's progress from Komodo"
+            if jq -e '.status == "Complete"' "$response" > /dev/null 2>&1; then break; fi
+            if [ "$SECONDS" -ge "$deadline" ]; then fail "homelab-deploy hadn't finished after 15 minutes"; fi
+          done
+
+          if jq -e '.success' "$response" > /dev/null 2>&1; then
+            echo "homelab-deploy finished without errors."
+          else
+            # Its logs aren't printed, because they can quote config.
+            echo "::error::homelab-deploy failed. Its logs are on the Procedure's page in Komodo."
+            exit 1
+          fi

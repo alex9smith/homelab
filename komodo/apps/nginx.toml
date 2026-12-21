@@ -1,0 +1,15 @@
+# Example third-party app, with its compose file in this repo. See docs/ADDING-AN-APP.md.
+# Its name is also in the homelab-deploy pattern in komodo/procedures.toml.
+[[stack]]
+name = "nginx"
+deploy = true
+tags = ["third-party"]
+[stack.config]
+server = "home"
+git_provider = "github.com"
+git_account = "alex9smith"
+repo = "alex9smith/homelab"
+branch = "main"
+run_directory = "stacks/apps/nginx"
+file_paths = ["compose.yaml"]
+webhook_enabled = false

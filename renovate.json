@@ -1,0 +1,67 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:recommended"],
+  "timezone": "Europe/London",
+  "minimumReleaseAge": "1 day",
+  "automergeSchedule": ["after 2am and before 6am"],
+  "packageRules": [
+    {
+      "matchUpdateTypes": ["minor", "patch", "digest"],
+      "automerge": true,
+      "automergeType": "branch"
+    },
+    {
+      "matchUpdateTypes": ["major"],
+      "automerge": false,
+      "labels": ["major-update"]
+    },
+    {
+      "description": ["cloudflared uses calendar versions, so every release is automerged."],
+      "matchPackageNames": ["cloudflare/cloudflared"],
+      "automerge": true,
+      "automergeType": "branch"
+    },
+    {
+      "description": [
+        "FerretDB updates can break Komodo's database. Komodo can't redeploy itself.",
+        "Renovate has no release dates for GHCR images, and would never offer them while waiting a day for one. These are merged by hand."
+      ],
+      "matchPackageNames": ["ghcr.io/ferretdb/**", "ghcr.io/moghtech/**"],
+      "automerge": false,
+      "minimumReleaseAge": "0 days"
+    },
+    {
+      "description": ["Komodo's core and periphery are updated together, so they come in one pull request."],
+      "matchPackageNames": ["ghcr.io/moghtech/**"],
+      "groupName": "Komodo"
+    },
+    {
+      "description": ["Both FerretDB images have to move to the same FerretDB version, so they come in one pull request."],
+      "matchPackageNames": ["ghcr.io/ferretdb/**"],
+      "groupName": "FerretDB"
+    },
+    {
+      "description": [
+        "Tags look like 17-0.107.0-ferretdb-2.7.0: Postgres major, DocumentDB version, FerretDB version.",
+        "This follows the FerretDB version and keeps the Postgres major, which needs a database migration to change."
+      ],
+      "matchPackageNames": ["ghcr.io/ferretdb/postgres-documentdb"],
+      "versioning": "regex:^(?<compatibility>\\d+)-\\d+\\.\\d+\\.\\d+-ferretdb-(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)(?:-(?<prerelease>.+))?$"
+    },
+    {
+      "description": ["CI doesn't run Terraform, so these updates are applied by hand."],
+      "matchManagers": ["terraform"],
+      "automerge": false
+    }
+  ],
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": ["Release tags of upstream compose files used by Stacks in komodo/apps."],
+      "managerFilePatterns": ["/^komodo/apps/.+\\.toml$/"],
+      "matchStrings": [
+        "# renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+)\\n\\s*branch = \"(?<currentValue>[^\"]+)\""
+      ]
+    }
+  ]
+}

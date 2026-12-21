@@ -20,11 +20,13 @@ The `komodo` stack is in `komodo/stacks-core.toml` with `deploy = false`, for st
 
 The plan had the `ingress` stack create it. Core joins this network, and Komodo has to be running before it can deploy the `ingress` stack, so the `komodo` stack creates it, with a fixed subnet. Other stacks list it as external.
 
-## 2026-12-20: CI uses exactly `/execute`, and the rest of Komodo's API stays with the wildcard Access application
+## 2026-12-20: CI uses exactly `/execute` and `/read`, and the rest of Komodo's API stays with the wildcard Access application
 
 The plan had one Access application on `komodo.<DOMAIN>/execute*` that accepts only the CI service token. Komodo's UI sends its own actions to `/execute/<type>` on the same hostname, so every button that runs something would have been blocked.
 
 Komodo also accepts executions at `/execute` itself, with the type in the request body, and the UI doesn't use that. The CI application covers only `/execute`. Access paths also cover everything below them, so `/execute/*` is added to the wildcard application as a second hostname, which is more specific and keeps the UI on its normal login.
+
+Updated 2026-12-21: the deploy job also reads the result of its run, so `/read` is handled the same way. The CI application covers bare `/read`, which takes the type in the body like `/execute`, and the wildcard application covers `/read/*`, which the UI uses for every read.
 
 ## 2026-12-20: the `ingress` stack lists its Traefik files and always recreates its containers
 
@@ -55,7 +57,7 @@ Komodo Core logs the actions it receives through its UI and API, including deplo
 
 ## 2026-12-20: Cloudflare is set up with Terraform
 
-The plan had these as dashboard steps. `terraform/cloudflare/` now creates the same Access applications, service token, tunnel and wildcard DNS record, in an order that puts Access in place first. State stays on the machine that runs it, because it contains secrets and this repo is public. CI doesn't run Terraform.
+The plan had these as dashboard steps. `terraform/cloudflare/` now creates the same Access applications, service token, tunnel and wildcard DNS record, in an order that puts Access in place first. The CI application covers `/execute` and `/read` on Komodo's hostname, as described above. State stays on the machine that runs it, because it contains secrets and this repo is public. CI doesn't run Terraform.
 
 Choosing a Zero Trust team name and creating the API token are still done in the dashboard. Existing DNS records aren't in Terraform, so it can't change them.
 
@@ -80,3 +82,41 @@ The plan was to roll back an own app by setting `IMAGE_TAG` in its environment i
 A Stack's `after` setting could order the two within one sync, but isn't used. With `after` listing the apps, the sync would redeploy `ingress` whenever one of them deploys through the sync, and its `force_recreate` cuts off every app for a few seconds each time. A failed app deploy would also stop `ingress` from deploying.
 
 When a server is rebuilt, one sync deploys everything, so `ingress` fails on that first run and the sync has to be run again. The README says so.
+
+## 2026-12-21: how the deploy job waits for `homelab-deploy`
+
+In Komodo v2.4.0, `/execute` replies as soon as the run is recorded, with no option to wait. The job therefore takes the run's id from that reply and polls `GetUpdate` on `/read` every 10 seconds until the run is complete, then fails if Komodo reports it failed. It doesn't print the run's logs, because they can quote config, including the domain. For the same reason it never prints curl's or jq's error messages, which can name the host, or Komodo's error text, only exit codes and HTTP statuses.
+
+- Komodo refuses a run of a Procedure that is already running, and sends no alert for it. The `homelab-deploy` concurrency group holds each job until its run has finished, so CI's own deploys never overlap. Before starting, the job also waits while `GetProcedureActionState` says a run is going, such as one started from Komodo's UI.
+- The concurrency group uses `queue: max`, so waiting jobs queue up to 100 deep. With GitHub's default, only the last job to arrive waits and the others are cancelled. That job isn't always the newest commit's, because an older commit's checks can finish later, so the newest commit could go undeployed.
+- The Procedure deploys the head of `main`, not the commit that passed its checks. So a job whose commit is no longer the head skips with a notice, reading the head with `git ls-remote` on the public repo, which needs no token. Otherwise it could deploy a newer commit that is still being checked, or that failed its checks. The newer commit's own job deploys it. A commit pushed while a run is going can still be deployed early, because the sync and then each stack deploy pull `main` again, so the window is as long as the run. A newer commit with no workflow run, such as one marked `[skip ci]`, makes the older job skip too, and nothing deploys until the next push or a manual run.
+- The job waits up to 5 minutes for an earlier run started outside CI, and up to 15 minutes for its own run. GitHub stops it after 30. A run normally takes a minute or two, and longer when it pulls new images.
+- A deploy that restarts `ingress` cuts the tunnel for a few seconds, while the job is polling. Each request is retried for up to about 3 minutes when it failed in a way that means it didn't reach Komodo, such as Cloudflare's 502 and 530. Reads are also retried after a timeout or a 429. `/execute` isn't, because the run may have started, and the job says so when it fails.
+
+The job also needs `KOMODO_URL`, a sixth secret, because the domain can't be in this public repo. Until all the secrets exist, the job skips with a warning instead of failing on every push.
+
+## 2026-12-21: the `homelab-ci` user and its permission are set in the UI
+
+Komodo's sync files can't define users. Permissions could only be given through user groups, which the sync leaves out because this repo is public. The README lists the steps.
+
+The user gets Execute on the `homelab-deploy` Procedure. A Procedure's stages run as Komodo's own procedure user, not as the user who started it, so this is enough to deploy. Execute includes Read, which lets the job read the Procedure's state and its own runs. Like every Komodo user, it can also read the values of variables that aren't marked secret, so anything identifying must be a secret variable.
+
+By default, Komodo also lets every user create resources, with Write and Execute on what they create. homelab-ci could then create and run a Procedure of its own, which would run with the procedure user's rights. `KOMODO_DISABLE_NON_ADMIN_CREATE` turns that off. It is in `stacks/komodo/compose.yaml`, so it takes effect when Komodo is started from that file, at setup or at the next manual update. The CI Access application doesn't cover `/write` anyway.
+
+## 2026-12-21: Renovate doesn't wait a day for Komodo and FerretDB images
+
+Renovate only knows release dates for Docker Hub images. By default it holds back any update without a date, so it would never offer Komodo or FerretDB updates, which are on GHCR. Their rule sets `minimumReleaseAge` to `0 days`. They never automerge, so a pull request opens as soon as a version is out, and Alex decides when to merge it.
+
+Other GHCR images keep the 1-day wait, so Renovate never offers their updates. ADDING-AN-APP.md says how to handle a third-party app with one.
+
+## 2026-12-21: how Renovate reads FerretDB's Postgres tags
+
+Tags of `ghcr.io/ferretdb/postgres-documentdb` look like `17-0.107.0-ferretdb-2.7.0`. Renovate's Docker versioning reads that as version 17 with a fixed suffix, so it would never update it. A regex versioning rule reads the FerretDB version as the version, and keeps the Postgres major fixed, because changing that needs a database migration. Release candidates count as unstable, and tags without a FerretDB version are ignored. Both FerretDB images are grouped, so they come in one pull request, and so are Komodo's core and periphery. Merge it only when both images are on the same FerretDB version.
+
+## 2026-12-21: Renovate never automerges the Cloudflare Terraform provider
+
+Renovate also finds the provider version in `terraform/cloudflare/`. CI doesn't run Terraform, so an automerged bump would change the repo without changing Cloudflare, and the next manual apply would pick it up untested. Updates from the `terraform` manager always open a pull request, and Alex applies them by hand, as the README describes.
+
+## 2026-12-21: nginx starts on 1.29.8
+
+"One minor version behind the latest stable release" is 1.29, because the latest stable is 1.30. nginx uses odd minor versions for mainline and even ones for stable, so 1.29 was a mainline series, and 1.29.8 is its last release. Renovate moves to the highest version, which is currently the mainline 1.31 series, not stable 1.30. That's fine for an example app. A real app that has to stay on stable releases needs an `allowedVersions` rule in `renovate.json`.

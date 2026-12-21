@@ -147,11 +147,13 @@ This is done by hand, once, after [setting up Cloudflare](#setting-up-cloudflare
    | `TUNNEL_TOKEN`           | Yes    | From `terraform output -raw tunnel_token`                                                                 |
    | `GRAFANA_ADMIN_PASSWORD` | Yes    | Generated with `openssl rand -hex 32` and saved in a password manager. Only used on Grafana's first start |
 
+   Every user can read the values of variables that aren't secret, including the `homelab-ci` user whose key is in GitHub. Turn on Secret for anything else that identifies the setup, such as an ntfy topic later. `DOMAIN` can stay as it is, because the deploy job already has Komodo's URL.
+
 10. Create a Resource Sync named `homelab` in Git Repo mode:
     - Account `alex9smith`, repo `alex9smith/homelab`, branch `main`, resource path `komodo`.
     - Turn on Delete Unmatched Resources. Leave Managed, Sync Variables and Sync User Groups off, because this repo is public.
     - Don't add its webhook to GitHub.
-11. Execute the sync. It adds the `komodo` stack, deploys the `ingress` and `observability` stacks, and deletes the unused default builder. When rebuilding a server that already has apps in `komodo/apps/`, `ingress` fails on this first sync because the apps' networks don't exist yet. Run the sync again once the apps are running.
+11. Execute the sync. It adds the `komodo` stack, deploys the `ingress`, `observability` and `nginx` stacks, and deletes the unused default builder. When rebuilding a server that already has apps in `komodo/apps/`, `ingress` fails on this first sync because the apps' networks don't exist yet. Run the sync again once the apps are running.
 12. Check ingress:
     - `https://whoami.<domain>` and `https://komodo.<domain>` load after an Access login. From now on, use that Komodo URL instead of the SSH tunnel.
     - On that URL, Pull Images on the `ingress` stack works. This shows that Access lets Komodo's buttons through.
@@ -171,6 +173,8 @@ This is done by hand, once, after [setting up Cloudflare](#setting-up-cloudflare
 
       Run it again and press Ctrl-D without entering anything. Cloudflare blocks it instead.
 
+      Do both again with `/read` in place of `/execute`. The deploy job uses both paths.
+
 13. Check logging. Open `https://grafana.<domain>` and log in as `admin` with `GRAFANA_ADMIN_PASSWORD`.
     - In the Apps overview dashboard, the `App` dropdown lists every running stack, and choosing one shows its logs.
     - The Ingress and Platform dashboards show data. In Platform, the homelab CI and container job panels stay empty until those exist.
@@ -181,11 +185,58 @@ After that, change Komodo resources in `komodo/`, not in the UI. The sync overwr
 
 ### Updating Komodo
 
-Komodo can't redeploy itself. After its image versions change in this repo, run `git pull` in the clone on the server, then the command from step 3.
+Komodo can't redeploy itself, so Renovate opens a pull request for new Komodo and FerretDB versions instead of merging them. Komodo's two images come in one pull request, and so do FerretDB's two. Merge the FerretDB one only when it moves both images to the same FerretDB version. After merging one, run `git pull` in the clone on the server, then the command from step 3. Read FerretDB's release notes first, because its updates can break Komodo's database.
+
+## Deploying from GitHub
+
+Once this is set up, every push to `main` deploys, including Renovate's. After the checks in `.github/workflows/validate.yml` pass, its `deploy` job asks Komodo to run the `homelab-deploy` Procedure. That runs the `homelab` sync, then redeploys whichever of the stacks in this repo changed. Pull requests never deploy. Until this is set up, the job skips with a warning, and you run `homelab-deploy` in Komodo yourself after each push.
+
+This means that anyone who can push to `main` controls the server.
+
+The job waits for the Procedure to finish, and fails if it fails. The logs are on the Procedure's page in Komodo. Deploys run one at a time, and a push made during a deploy waits in a queue for it to finish. The Procedure always deploys the head of `main`, so a job whose commit is no longer the head skips, and the newest commit's own job deploys it (see [docs/DECISIONS.md](docs/DECISIONS.md)).
+
+Do this once, after [setting up Komodo](#setting-up-komodo):
+
+1. In Komodo, under Settings > Users, create a Service User named exactly `homelab-ci`. The Platform dashboard in Grafana finds its deploys by this name. Then open the user:
+   - Under API Keys, create a key with an expiry of 1 year. Keep the page open, because the secret is only shown once.
+   - Under Per Resource Permissions, choose Procedure, and set `homelab-deploy` to Execute. Leave everything else, including Base Permissions on Resource Types, at None.
+
+   Users can't be defined in the sync's files. Permissions could only go in user groups, which this public repo keeps out of the sync. So both stay in the UI, and the sync doesn't remove them.
+
+2. On GitHub, in this repo's Settings > Environments, open or create the `production` environment. GitHub creates it on the first push that runs the `deploy` job.
+   - Under Deployment branches and tags, choose Selected branches and tags, and add `main`. Do this before adding any secrets.
+   - Add these environment secrets:
+
+     | Secret                    | Value                                         |
+     | ------------------------- | --------------------------------------------- |
+     | `KOMODO_URL`              | `https://komodo.<domain>`                     |
+     | `KOMODO_API_KEY`          | The key from step 1                           |
+     | `KOMODO_API_SECRET`       | The secret from step 1                        |
+     | `CF_ACCESS_CLIENT_ID`     | From `terraform output -raw ci_client_id`     |
+     | `CF_ACCESS_CLIENT_SECRET` | From `terraform output -raw ci_client_secret` |
+
+3. In the Actions tab, run the `validate` workflow on `main`. Its `deploy` job passes, and in Komodo, `homelab-deploy` has a new run by `homelab-ci` that finished without errors.
+4. Install the [Renovate GitHub app](https://github.com/apps/renovate), and give it access to this repo only. It reads `renovate.json` and opens a Dependency Dashboard issue that lists the updates it has found.
+
+Renovate merges minor, patch and digest updates, and every cloudflared update, between 02:00 and 06:00, once the version is at least a day old and the checks pass on its branch. It opens a pull request instead for major updates, and for Komodo, FerretDB and the Cloudflare Terraform provider. Merging a pull request deploys the update, except for:
+
+- Komodo and FerretDB, which you apply as in [Updating Komodo](#updating-komodo).
+- The Terraform provider, because CI doesn't run Terraform. Pull the merged change, then run `terraform init -upgrade` and `terraform apply` in `terraform/cloudflare/`. Commit `.terraform.lock.hcl` if it changed.
+
+When the API key or the Access service token expires, the `deploy` job fails until you replace its secret.
 
 ## Adding and rolling back apps
 
-[docs/ADDING-AN-APP.md](docs/ADDING-AN-APP.md) explains how to add one of my own apps, and how to [roll it back](docs/ADDING-AN-APP.md#rolling-back) by setting `IMAGE_TAG`.
+[docs/ADDING-AN-APP.md](docs/ADDING-AN-APP.md) explains how to add an app, either one of my own or a third-party one, and how to [roll back](docs/ADDING-AN-APP.md#rolling-back) one of my own by setting `IMAGE_TAG`.
+
+To roll back a Renovate update, or any other change to this repo, revert its commit and push:
+
+```sh
+git revert <commit>
+git push
+```
+
+The revert deploys like any other push. Renovate offers the same update again on its next run. To hold it back until a fixed version is out, add a rule to `packageRules` in `renovate.json`, such as `{ "matchPackageNames": ["nginx"], "allowedVersions": "<1.31.0" }`, and remove it later.
 
 ## Public guard
 

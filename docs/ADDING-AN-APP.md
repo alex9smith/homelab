@@ -1,6 +1,11 @@
 # Adding an app
 
-This covers my own apps, which have their own repo. The app's CI builds an image, and Komodo checks every 5 minutes for new images and compose file changes on `main` and deploys them. The app repo needs no deploy step, webhook or Komodo key.
+There are two kinds of app:
+
+- **My own apps**, which have their own repo. The app's CI builds an image, and Komodo checks every 5 minutes for new images and compose file changes on `main` and deploys them. The app repo needs no deploy step, webhook or Komodo key. Follow sections 1, 2 and 4.
+- **Third-party apps**, whose compose file I write in this repo. Renovate updates their image versions, and each push to `main` deploys them. Follow sections 3 and 4.
+
+Either way, an app is added in two commits: first the app, then its route. The `ingress` stack can't deploy until the app's network exists, and one deploy starts every changed stack at the same time.
 
 The examples use an app called `my-app`. Its name becomes its Komodo stack name and its subdomain:
 
@@ -91,9 +96,40 @@ If the repo is private, also check that the GitHub token on Komodo's git account
 2. Copy `komodo/apps/example-own-app.toml` to `komodo/apps/my-app.toml`, uncomment the Stack, change the names, and remove the settings the app doesn't need.
 3. In `komodo/procedures.toml`, add the stack name to the pattern in `cd-poll`, such as `"my-app, other-app"`. For the first own app, also set `schedule_enabled = true`.
 4. In `terraform/cloudflare/variables.tf`, add the name to the reserved list in `existing_subdomains` and to its error message. This stops it being given a Bypass application, which would make the app public. You don't need to run Terraform.
-5. Commit and push, then run the `homelab` sync in Komodo. Check that the app's stack is healthy.
+5. Commit and push. Once the checks pass, `homelab-deploy` runs the sync, which deploys the app. Check that its stack is healthy in Komodo.
 
-## 3. Add its route
+## 3. Add a third-party app
+
+1. Write `stacks/apps/my-app/compose.yaml`, starting from the app's own example. Name that source in a comment at the top. `stacks/apps/nginx/compose.yaml` is a working example.
+   - Pin every image to an exact version, such as `name:1.2.3`, never `latest` or a major version on its own. Renovate updates these tags. If an image only publishes a moving tag, pin it by digest, such as `name:latest@sha256:...`, and Renovate updates the digest.
+   - Keep data in named volumes or under `/srv/data/my-app/`, never in a relative path such as `./data`. Take the paths from variables, such as `${DATA_DIR:?}`, so they are set in the Stack's environment.
+   - Take secrets from variables too, such as `${DB_PASSWORD:?}`. Never write their values here.
+   - Don't publish ports or set `container_name` or `networks`, as for my own apps.
+   - Add a healthcheck if the image has a command to run one, so that Komodo can report the app as unhealthy.
+   - Prefer images on Docker Hub. Renovate has no release dates for GHCR and some other registries, so it waits forever for the image to be a day old and never offers an update. If the app is only published elsewhere, add a rule to `packageRules` in `renovate.json` so that its updates come as pull requests that you merge:
+
+     ```json
+     { "matchPackageNames": ["ghcr.io/some-org/my-app"], "minimumReleaseAge": "0 days", "automerge": false }
+     ```
+2. Copy `komodo/apps/nginx.toml` to `komodo/apps/my-app.toml`, and change the name and `run_directory`. If the compose file uses variables, add them:
+
+   ```toml
+   environment = """
+   DATA_DIR = /srv/data/my-app
+   DB_PASSWORD = [[MY_APP_DB_PASSWORD]]
+   """
+   ```
+
+3. Create the secret variables in Komodo, as in section 2.
+4. In `komodo/procedures.toml`, add the stack name to the pattern in `homelab-deploy`, such as `"ingress, observability, nginx, my-app"`. Otherwise later changes to its compose file aren't deployed.
+5. Add the name to the reserved list in `terraform/cloudflare/variables.tf`, as in section 2.
+6. Commit and push. Once the checks pass, `homelab-deploy` deploys the app. Check that its stack is healthy in Komodo.
+
+From then on, Renovate keeps its images up to date. To roll back an update, revert its commit, as described in the README.
+
+Using an upstream repo's compose file at a release tag, instead of writing one here, isn't set up yet.
+
+## 4. Add its route
 
 Do this after the app is running. The `ingress` stack can't deploy until the app's network exists.
 
@@ -127,17 +163,19 @@ Do this after the app is running. The `ingress` stack can't deploy until the app
    { path = "traefik/dynamic/my-app.yml", services = ["traefik"], requires = "Restart" },
    ```
 
-4. Commit and push, then run the `homelab` sync again. Every app is unreachable for a few seconds while `ingress` restarts. The app is then live at `my-app.<domain>` behind the Access login, with no change in Cloudflare.
+4. Commit and push. `homelab-deploy` redeploys `ingress`, and every app is unreachable for a few seconds while it restarts. The app is then live at `my-app.<domain>` behind the Access login, with no change in Cloudflare.
 
 ## Changing the app
 
+For a third-party app, edit its compose file or `komodo/apps/my-app.toml` and push. For my own apps:
+
 - **Code and compose file:** push to the app's `main`. A compose file change is live within about 5 minutes, and a new image within about 5 minutes of CI finishing. If one commit changes both, the new compose file may run with the old image until the next check.
-- **Environment:** edit `komodo/apps/my-app.toml`, push and run the `homelab` sync. `cd-poll` doesn't read this repo.
+- **Environment:** edit `komodo/apps/my-app.toml` and push. `homelab-deploy` applies it. `cd-poll` doesn't read this repo.
 - **A secret's value:** change the variable in Komodo. The next `cd-poll` run deploys it, or deploy the stack from its page.
 
 ## Rolling back
 
-To go back to an earlier image:
+To roll back a third-party app, revert the commit that changed it, as described in the README. For my own apps, to go back to an earlier image:
 
 1. Find its `sha-` tag under Packages on GitHub.
 2. Add it to the `environment` in `komodo/apps/my-app.toml`:
@@ -146,8 +184,8 @@ To go back to an earlier image:
    IMAGE_TAG = sha-1a2b3c4
    ```
 
-3. Commit and push, then run the `homelab` sync.
+3. Commit and push.
 
-The app stays on that image until you remove the line and sync again, because `cd-poll` pulls the pinned tag, which never changes. Compose file changes on `main` still deploy. Don't set `IMAGE_TAG` in Komodo's UI, because the next sync removes it.
+The app stays on that image until you remove the line and push again, because `cd-poll` pulls the pinned tag, which never changes. Compose file changes on `main` still deploy. Don't set `IMAGE_TAG` in Komodo's UI, because the next sync removes it.
 
 If the compose file has to go back too, run `git revert` in the app's repo and push instead. CI then builds a new `:main` image.

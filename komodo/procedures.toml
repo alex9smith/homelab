@@ -17,3 +17,22 @@ executions = [
   # Each deploy pulls the repo and images, and only recreates containers that changed (see docs/DECISIONS.md).
   { execution.type = "BatchDeployStack", execution.params.pattern = "", execution.params.auto_pull = true },
 ]
+
+# Run by homelab CI after validation passes on main (see .github/workflows/validate.yml). Nothing else runs it.
+[[procedure]]
+name = "homelab-deploy"
+[procedure.config]
+schedule_enabled = false
+failure_alert = true
+webhook_enabled = false
+[[procedure.config.stage]]
+name = "Apply komodo/"
+executions = [
+  { execution.type = "RunSync", execution.params.sync = "homelab" },
+]
+[[procedure.config.stage]]
+name = "Redeploy changed homelab stacks"
+executions = [
+  # Every stack whose compose file is in this repo, except komodo, which Komodo can't redeploy (see docs/DECISIONS.md).
+  { execution.type = "BatchDeployStackIfChanged", execution.params.pattern = "ingress, observability, nginx" },
+]
