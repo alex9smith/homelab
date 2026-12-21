@@ -1,0 +1,11 @@
+http:
+  routers:
+    nginx:
+      rule: Host(`nginx.{{ env "DOMAIN" }}`)
+      entryPoints: [web]
+      service: nginx
+  services:
+    nginx:
+      loadBalancer:
+        servers:
+          - url: http://nginx-web-1:80

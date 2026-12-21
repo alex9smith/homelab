@@ -13,6 +13,7 @@ services:
     restart: unless-stopped
     networks:
       - ingress
+      - nginx_default
     volumes:
       # Mount the directory, not the files: git replaces files when it pulls, which breaks file mounts.
       - ./traefik:/etc/traefik:ro
@@ -29,4 +30,7 @@ services:
 networks:
   # Created by the komodo stack.
   ingress:
+    external: true
+  # Apps' default networks, created by their own stacks. Add one only once its app is running (see docs/ADDING-AN-APP.md).
+  nginx_default:
     external: true

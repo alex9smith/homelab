@@ -103,7 +103,8 @@ jobs:
       group: homelab-deploy
       cancel-in-progress: false
       queue: max
-    timeout-minutes: 30
+    # The waits below add up to about 31 minutes in the worst case, with every request retried.
+    timeout-minutes: 35
     steps:
       - name: Run homelab-deploy
         env:
@@ -164,8 +165,9 @@ jobs:
             exit 1
           }
 
-          # Waits up to 5 minutes for an earlier run, then up to 15 minutes for this one, which stays within the
-          # job's timeout even with retries. homelab-deploy normally takes a minute or two, longer when it pulls images.
+          # Waits up to 5 minutes for an earlier run, then up to 15 minutes for this one. Each request can add about
+          # 3 minutes of retries, so the job can take about 31 minutes, within its 35-minute timeout.
+          # homelab-deploy normally takes a minute or two, longer when it pulls images.
           deadline=$((SECONDS + 300))
 
           # Komodo refuses a run while another is going, such as one started from its UI, so wait for that first.

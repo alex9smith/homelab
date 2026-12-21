@@ -31,6 +31,7 @@ config_files = [
   { path = "traefik/traefik.yml", services = ["traefik"], requires = "Restart" },
   { path = "traefik/dynamic/grafana.yml", services = ["traefik"], requires = "Restart" },
   { path = "traefik/dynamic/komodo.yml", services = ["traefik"], requires = "Restart" },
+  { path = "traefik/dynamic/nginx.yml", services = ["traefik"], requires = "Restart" },
   { path = "traefik/dynamic/traefik.yml", services = ["traefik"], requires = "Restart" },
   { path = "traefik/dynamic/whoami.yml", services = ["traefik"], requires = "Restart" },
 ]

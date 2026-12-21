@@ -52,6 +52,11 @@
       "description": ["CI doesn't run Terraform, so these updates are applied by hand."],
       "matchManagers": ["terraform"],
       "automerge": false
+    },
+    {
+      "description": ["The checks that gate every deploy run these actions, so their updates are read and merged by hand."],
+      "matchManagers": ["github-actions"],
+      "automerge": false
     }
   ],
   "customManagers": [

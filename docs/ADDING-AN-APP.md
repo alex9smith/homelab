@@ -131,7 +131,7 @@ Using an upstream repo's compose file at a release tag, instead of writing one h
 
 ## 4. Add its route
 
-Do this after the app is running. The `ingress` stack can't deploy until the app's network exists.
+Do this after the app is running. The `ingress` stack can't deploy until the app's network exists. The `nginx` route is a working example.
 
 1. Add `stacks/ingress/traefik/dynamic/my-app.yml`. The container name is `<stack>-<service>-1`, and the port is the one the app listens on:
 
