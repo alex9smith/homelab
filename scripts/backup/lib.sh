@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # Backup helpers, sourced by each app's script in this folder. run-all.sh runs those scripts. See docs/RESTORE.md.
 #
 # Each backup_* function writes one file, <BACKUP_ROOT>/<app>/<YYYY-MM-DD>_<kind>.<ext>, and returns non-zero if
@@ -14,9 +15,10 @@ set -o pipefail
 # Backups are readable by root only.
 umask 077
 
-# Images for short-lived containers, pinned by digest. Renovate doesn't read this file, so update them by hand.
-# keinos/sqlite3 is one person's image, and runs as root with the app's data mounted, so check a new version before
-# changing it. If an app's own container has sqlite3, its script can use that through docker exec instead.
+# Images for short-lived containers, pinned by tag and digest. Renovate updates both (see renovate.json).
+# keinos/sqlite3 is one person's image, and runs as root with the app's data mounted, so Renovate opens a pull request
+# for it instead of merging: check the new version before merging it. If an app's own container has sqlite3, its
+# script can use that through docker exec instead.
 BACKUP_SQLITE_IMAGE="keinos/sqlite3:3.55.0@sha256:0138718854c2b65d4134b2f835e9feede6245f72064efbc86a0dc702f7850329"
 BACKUP_TAR_IMAGE="alpine:3.25.1@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e"
 

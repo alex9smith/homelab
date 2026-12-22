@@ -62,13 +62,15 @@ esac
 # Returns 1 if anything couldn't be removed. It's called as "prune || ...", where set -e doesn't apply, so every
 # step that can fail checks for itself.
 prune() {
-  local dir="$BACKUP_ROOT/$1" path name kinds kind removed
+  local dir="$BACKUP_ROOT/$1" file path name kinds kind removed
   [ -d "$dir" ] || return 0
   rm -f "$dir"/*.partial || return 1
+  # $date_glob is left unquoted below on purpose, so that it matches as a pattern.
+  # shellcheck disable=SC2231
   kinds=$(
-    for path in "$dir"/$date_glob"_"*; do
-      [ -f "$path" ] || continue
-      name=${path##*/}
+    for file in "$dir"/$date_glob"_"*; do
+      [ -f "$file" ] || continue
+      name=${file##*/}
       printf '%s\n' "${name#*_}"
     done | sort -u
   )
@@ -76,6 +78,7 @@ prune() {
     [ -n "$kind" ] || continue
     # Names start with the date, so sorting them sorts by age.
     removed=0
+    # shellcheck disable=SC2086
     while IFS= read -r path; do
       rm -f -- "$path" || return 1
       removed=$((removed + 1))

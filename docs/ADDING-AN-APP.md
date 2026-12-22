@@ -17,7 +17,7 @@ The examples use an app called `my-app`. Its name becomes its Komodo stack name 
 
 ## 1. Prepare the app's repo
 
-1. Add a workflow that tests the app, then builds and pushes its image. The repo name must be lower case.
+1. Add a workflow that tests the app, then builds and pushes its image. The repo name must be lower case. The actions are pinned to commit SHAs, so a moved tag can't change what runs with the token that pushes images. To get their updates, set up Renovate or Dependabot in the app's repo.
 
    ```yaml
    # .github/workflows/build.yml
@@ -40,7 +40,7 @@ The examples use an app called `my-app`. Its name becomes its Komodo stack name 
      build:
        runs-on: ubuntu-latest
        steps:
-         - uses: actions/checkout@v7
+         - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
            with:
              # Keeps the job's token, which can push packages, away from the tests.
              persist-credentials: false
@@ -51,13 +51,13 @@ The examples use an app called `my-app`. Its name becomes its Komodo stack name 
            id: sha
            run: echo "short=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
 
-         - uses: docker/login-action@v4
+         - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
            with:
              registry: ghcr.io
              username: ${{ github.actor }}
              password: ${{ github.token }}
 
-         - uses: docker/build-push-action@v7
+         - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
            with:
              context: .
              push: true
@@ -82,6 +82,7 @@ The examples use an app called `my-app`. Its name becomes its Komodo stack name 
 
    - Keep data in named volumes or under `/srv/data/<app>/`, never in a relative path such as `./data`. Komodo manages the folder the repo is cloned into.
    - Don't publish ports or set `container_name` or `networks`. Traefik finds the app by its default container and network names.
+   - Don't mount the Docker socket, or set `privileged`, `cap_add` or `network_mode: host`, and don't mount any host path outside `/srv/data/my-app/`. Each of these gives the app's repo control of the server, and a push to its `main` deploys without review here.
    - Komodo pulls every image in the file every 5 minutes. Give other images, such as a database, an exact version and `pull_policy: missing`, so that they are only pulled when that version changes.
    - If the app needs its own URL, take it from the environment, such as `APP_URL`. Never write the domain into the app's repo.
 
@@ -90,7 +91,7 @@ The examples use an app called `my-app`. Its name becomes its Komodo stack name 
 
 New GHCR packages are private, even when the repo is public. Either make the package public, which can't be undone, or let Komodo log in: in Settings > Providers, add a registry account for `ghcr.io` with username `alex9smith` and a classic GitHub token with only the `read:packages` scope. GHCR doesn't accept fine-grained tokens. One account covers every app.
 
-If that account's username or token is wrong, or the Stack names an account that doesn't exist, each deploy stops at its registry login with an error, so `cd-poll` fails and alerts every 5 minutes. A container job is different: its run ignores a failed login and carries on, so it only fails if the image then can't be pulled, and it may run an older image that is already on the server.
+If that account's username or token is wrong, or the Stack names an account that doesn't exist, each deploy stops at its registry login with an error, so `cd-poll` fails and alerts every 5 minutes. A GHCR outage does the same until it ends, because each run pulls the images. A container job is different: its run ignores a failed login and carries on, so it only fails if the image then can't be pulled, and it may run an older image that is already on the server.
 
 If the repo is private, also check that the GitHub token on Komodo's git account can read it.
 
@@ -182,6 +183,7 @@ A job is a Komodo Procedure with a schedule, which alerts when it fails. An app'
 Copy the `nginx-request` Action and Procedure from `komodo/apps/nginx.toml`. The Action runs in Komodo Core, which isn't on the app's network, so it calls Traefik at `http://traefik/` with the app's hostname in the `Host` header. That reaches the app without Cloudflare Access.
 
 - Pass the hostname and any secrets in the Action's `arguments`, such as `TOKEN = [[MY_APP_API_TOKEN]]`, and read them in the script as `ARGS.TOKEN`. Komodo replaces anything between double square brackets in the script too, so keep the script itself free of them.
+- If the job sends a secret, write the app's subdomain in the script and pass only the domain, as `DOMAIN = [[DOMAIN]]`, so the script builds the hostname as `` `my-app.${ARGS.DOMAIN}` ``. Arguments can be changed when the Action is run, so a hostname taken whole from them could send the token to another app behind Traefik. The `nginx-request` job sends no secret, so it takes the whole hostname.
 - Keep `failure_alert = false` on the Action, so that a failure alerts once, from the Procedure.
 - Create any secret in Komodo, as in section 2. Komodo hides secrets in the Action's output.
 
@@ -212,6 +214,9 @@ For a third-party app, edit its compose file or `komodo/apps/my-app.toml` and pu
 - **Code and compose file:** push to the app's `main`. A compose file change is live within about 5 minutes, and a new image within about 5 minutes of CI finishing. If one commit changes both, the new compose file may run with the old image until the next check.
 - **Environment:** edit `komodo/apps/my-app.toml` and push. `homelab-deploy` applies it. `cd-poll` doesn't read this repo.
 - **A secret's value:** change the variable in Komodo. The next `cd-poll` run deploys it, or deploy the stack from its page.
+- **Stopping the app:** `cd-poll` runs `docker compose up -d` on every stack in its pattern every 5 minutes, which starts any of the app's containers that were stopped, and runs one-off services, such as a migration, again. To keep the app down, remove it from the `cd-poll` pattern in `komodo/procedures.toml` and push, then stop it in Komodo.
+
+Rarely, `cd-poll` and a `homelab-deploy` sync deploy the same stack at the same moment. Komodo refuses the second deploy because the stack is busy, so that Procedure fails and alerts once. The next `cd-poll` run deploys the stack as normal.
 
 ## Rolling back
 

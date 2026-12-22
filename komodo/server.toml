@@ -3,9 +3,9 @@ name = "home"
 [server.config]
 enabled = true
 # Alert thresholds, in percent. An alert opens at or above the warning level, rises to critical at or above the
-# critical level,
-# and closes 5 points below the warning level. The disks checked are set by PERIPHERY_INCLUDE_DISK_MOUNTS in
-# stacks/komodo/compose.yaml. CPU alerts stay in Komodo's UI and don't go to ntfy (see komodo/alerters.toml).
+# critical level, and closes 5 points below the warning level. The disks checked are set by
+# PERIPHERY_INCLUDE_DISK_MOUNTS in stacks/komodo/compose.yaml. CPU alerts stay in Komodo's UI and don't go to ntfy
+# (see komodo/alerters.toml).
 disk_warning = 85.0
 disk_critical = 95.0
 mem_warning = 90.0

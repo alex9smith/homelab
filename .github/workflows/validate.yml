@@ -46,6 +46,12 @@ jobs:
           sys.exit(failed)
           EOF
 
+      # shellcheck comes with the runner image. --external-sources lets it read lib.sh where an app's script sources it.
+      - name: Shell scripts
+        run: |
+          shellcheck --version
+          git ls-files -z 'scripts/*.sh' | xargs -0 --no-run-if-empty shellcheck --external-sources
+
       - name: Traefik and Grafana YAML
         run: |
           failed=0

@@ -154,7 +154,7 @@ This is done by hand, once, after [setting up Cloudflare](#setting-up-cloudflare
     - Account `alex9smith`, repo `alex9smith/homelab`, branch `main`, resource path `komodo`.
     - Turn on Delete Unmatched Resources. Leave Managed, Sync Variables and Sync User Groups off, because this repo is public.
     - Don't add its webhook to GitHub.
-11. Execute the sync. It adds the `komodo` stack, the [scheduled jobs](#scheduled-jobs), the [backups](#backups) and the [alerter](#alerts), deploys the `ingress`, `observability` and `nginx` stacks, and deletes the unused default builder. `ingress` fails on this first sync, because it joins the networks of the apps in `komodo/apps/`, such as `nginx`, and those don't exist until the apps are running. Run the sync again once the apps are running, and `ingress` deploys.
+11. Execute the sync. It adds the `komodo` stack, the [scheduled jobs](#scheduled-jobs), the [backups](#backups) and the [alerter](#alerts), deploys the `ingress`, `observability` and `nginx` stacks, and deletes the unused default builder. On a new or rebuilt server, `ingress` usually fails on this first sync, because it joins the networks of the apps in `komodo/apps/`, such as `nginx`, and those may not exist yet: the sync starts every stack at the same time. Run the sync again once the apps are running, and `ingress` deploys. Later syncs don't need this, because the apps' networks already exist.
 12. Check ingress:
     - `https://whoami.<domain>` and `https://komodo.<domain>` load after an Access login. From now on, use that Komodo URL instead of the SSH tunnel.
     - `https://nginx.<domain>` shows nginx's welcome page after an Access login.
@@ -187,7 +187,7 @@ After that, change Komodo resources in `komodo/`, not in the UI. The sync overwr
 
 ### Updating Komodo
 
-Komodo can't redeploy itself, so Renovate opens a pull request for new Komodo and FerretDB versions instead of merging them. Komodo's two images come in one pull request, and so do FerretDB's two. Merge the FerretDB one only when it moves both images to the same FerretDB version. After merging one, run `git pull` in the clone on the server, then the command from step 3. Read FerretDB's release notes first, because its updates can break Komodo's database.
+Komodo can't redeploy itself, so Renovate opens a pull request for new Komodo and FerretDB versions instead of merging them. Komodo's two images come in one pull request, with the `komodo-cli` image in `docs/RESTORE.md`, and FerretDB's two come in another. Merge the FerretDB one only when it moves both images to the same FerretDB version. After merging one, run `git pull` in the clone on the server, then the command from step 3. Read FerretDB's release notes first, because its updates can break Komodo's database.
 
 ## Deploying from GitHub
 
@@ -195,7 +195,7 @@ Once this is set up, every push to `main` deploys, including Renovate's. After t
 
 This means that anyone who can push to `main` controls the server.
 
-The job waits for the Procedure to finish, and fails if it fails. The logs are on the Procedure's page in Komodo. Deploys run one at a time, and a push made during a deploy waits in a queue for it to finish. The Procedure always deploys the head of `main`, so a job whose commit is no longer the head skips, and the newest commit's own job deploys it. If the newest commit fails its checks, nothing deploys, not even the earlier commits that passed, until the next push or a manual run. A manual run of `homelab-deploy` deploys the failing commit too, so fix it and push instead (see [docs/DECISIONS.md](docs/DECISIONS.md)).
+The job waits for the Procedure to finish, and fails if it fails. The logs are on the Procedure's page in Komodo. Deploys run one at a time, and a push made during a deploy waits in a queue for it to finish. The Procedure always deploys the head of `main`, so a job whose commit is no longer the head skips, and the newest commit's own job deploys it. If the newest commit fails its checks, nothing deploys, not even earlier commits that hadn't deployed yet, until the next push or a manual run. A manual run of `homelab-deploy` deploys the failing commit too, so fix it and push instead (see [docs/DECISIONS.md](docs/DECISIONS.md)).
 
 Do this once, after [setting up Komodo](#setting-up-komodo):
 
@@ -222,7 +222,7 @@ Do this once, after [setting up Komodo](#setting-up-komodo):
 5. In the Actions tab, run the `validate` workflow on `main`. Its `deploy` job passes, and in Komodo, `homelab-deploy` has a new run by `homelab-ci` that finished without errors.
 6. Install the [Renovate GitHub app](https://github.com/apps/renovate), and give it access to this repo only. It reads `renovate.json` and opens a Dependency Dashboard issue that lists the updates it has found.
 
-Renovate merges minor, patch and digest updates, and every cloudflared update, between 02:00 and 06:00, once the version is at least a day old and the checks pass on its branch. It opens a pull request instead for major updates, and for Komodo, FerretDB, the Cloudflare Terraform provider and the GitHub Actions in `.github/workflows/`. Merging a pull request deploys the update, except for:
+Renovate merges minor, patch and digest updates, and every cloudflared update, between 02:00 and 06:00, once the version is at least a day old and the checks pass on its branch. It opens a pull request instead for major updates, and for Komodo, FerretDB, the `keinos/sqlite3` image that SQLite backups use, the Cloudflare Terraform provider and the GitHub Actions in `.github/workflows/`. As well as the compose files, it updates the images pinned by tag and digest in `scripts/backup/lib.sh` and in the commands in this README and `docs/RESTORE.md`. Merging a pull request deploys the update, except for:
 
 - Komodo and FerretDB, which you apply as in [Updating Komodo](#updating-komodo).
 - The Terraform provider, because CI doesn't run Terraform. Pull the merged change, then run `terraform init -upgrade` and `terraform apply` in `terraform/cloudflare/`. Commit `.terraform.lock.hcl` if it changed.
@@ -315,11 +315,13 @@ The topic is the only thing that keeps the alerts private: anyone who knows it c
 
 ### Setting up alerts
 
-1. Make a topic name, and keep it in a password manager:
+1. Make a topic name, and keep it in a password manager. This command makes one:
 
    ```sh
    openssl rand -hex 24
    ```
+
+   A topic you choose yourself must be 1 to 64 characters from `A-Z`, `a-z`, `0-9`, `_` and `-` only. ntfy refuses any other name, and `{{` would also break Grafana's templating of the URL.
 
 2. Add it to `.public-guard` in your clone, so the [public guard](#public-guard) stops it from being committed.
 3. In Komodo, under Settings > Variables, create `NTFY_TOPIC` with the topic as its value, and turn on Secret.

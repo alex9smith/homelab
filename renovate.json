@@ -49,6 +49,14 @@
       "versioning": "regex:^(?<compatibility>\\d+)-\\d+\\.\\d+\\.\\d+-ferretdb-(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)(?:-(?<prerelease>.+))?$"
     },
     {
+      "description": [
+        "keinos/sqlite3 is one person's image, and the SQLite backup runs it as root with an app's data mounted.",
+        "Its updates are read and merged by hand."
+      ],
+      "matchPackageNames": ["keinos/sqlite3"],
+      "automerge": false
+    },
+    {
       "description": ["CI doesn't run Terraform, so these updates are applied by hand."],
       "matchManagers": ["terraform"],
       "automerge": false
@@ -67,6 +75,19 @@
       "matchStrings": [
         "# renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+)\\n\\s*branch = \"(?<currentValue>[^\"]+)\""
       ]
+    },
+    {
+      "customType": "regex",
+      "description": [
+        "Images pinned by tag and digest outside compose files: the backup scripts' short-lived containers, and the commands in the README and RESTORE.md.",
+        "The komodo-cli image in RESTORE.md is updated in the Komodo pull request, so it stays on Komodo's version."
+      ],
+      "managerFilePatterns": ["/^scripts/backup/lib\\.sh$/", "/^README\\.md$/", "/^docs/RESTORE\\.md$/"],
+      "matchStrings": [
+        "(?<depName>[a-z0-9][a-z0-9._/-]*[a-z0-9]):(?<currentValue>[A-Za-z0-9][A-Za-z0-9._-]*)@(?<currentDigest>sha256:[a-f0-9]{64})"
+      ],
+      "datasourceTemplate": "docker",
+      "versioningTemplate": "docker"
     }
   ]
 }
