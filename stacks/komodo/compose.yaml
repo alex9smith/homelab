@@ -81,7 +81,10 @@ services:
       PERIPHERY_CORE_ADDRESS: ws://core:9120
       PERIPHERY_CONNECT_AS: home
       PERIPHERY_CORE_PUBLIC_KEYS: file:/config/keys/core.pub
-      PERIPHERY_INCLUDE_DISK_MOUNTS: /etc/hostname
+      # The disks Komodo reports and alerts on: /etc/hostname stands for the disk Docker runs on, then the data and
+      # backup folders, which may be on other disks. Komodo checks each path separately, so a folder on the same disk
+      # as another gets its own disk alerts too.
+      PERIPHERY_INCLUDE_DISK_MOUNTS: /etc/hostname, ${DATA_ROOT:?}, ${BACKUP_ROOT:?}
 
 networks:
   # Created here because Komodo starts before the stacks that join it. They list it as external.

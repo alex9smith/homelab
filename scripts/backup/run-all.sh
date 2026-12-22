@@ -59,10 +59,12 @@ esac
 # prune <app>
 # Keeps the newest $keep files of each kind, such as 2026-01-31_postgres.sql.gz, and removes leftover partial files.
 # Only touches files named by these scripts, so it leaves alone Komodo's own dated backup folders in komodo/.
+# Returns 1 if anything couldn't be removed. It's called as "prune || ...", where set -e doesn't apply, so every
+# step that can fail checks for itself.
 prune() {
   local dir="$BACKUP_ROOT/$1" path name kinds kind removed
   [ -d "$dir" ] || return 0
-  rm -f "$dir"/*.partial
+  rm -f "$dir"/*.partial || return 1
   kinds=$(
     for path in "$dir"/$date_glob"_"*; do
       [ -f "$path" ] || continue
@@ -75,7 +77,7 @@ prune() {
     # Names start with the date, so sorting them sorts by age.
     removed=0
     while IFS= read -r path; do
-      rm -f -- "$path"
+      rm -f -- "$path" || return 1
       removed=$((removed + 1))
     done < <(printf '%s\n' "$dir"/$date_glob"_$kind" | sort -r | tail -n +$((keep + 1)))
     if [ "$removed" -gt 0 ]; then

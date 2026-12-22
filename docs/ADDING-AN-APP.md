@@ -5,7 +5,7 @@ There are two kinds of app:
 - **My own apps**, which have their own repo. The app's CI builds an image, and Komodo checks every 5 minutes for new images and compose file changes on `main` and deploys them. The app repo needs no deploy step, webhook or Komodo key. Follow sections 1, 2 and 4.
 - **Third-party apps**, whose compose file I write in this repo. Renovate updates their image versions, and each push to `main` deploys them. Follow sections 3 and 4.
 
-Section 5 adds scheduled jobs to either kind. An app with a database or other data also needs `scripts/backup/my-app.sh`, which calls the `lib.sh` function for each kind of data, as `komodo.sh` does (see "Backups" in README.md).
+Section 5 adds scheduled jobs to either kind, and section 6 covers the alerts every app gets. An app with a database or other data also needs `scripts/backup/my-app.sh`, which calls the `lib.sh` function for each kind of data, as `komodo.sh` does (see "Backups" in README.md).
 
 Either way, an app is added in two commits: first the app, then its route. The `ingress` stack can't deploy until the app's network exists, and one deploy starts every changed stack at the same time.
 
@@ -89,6 +89,8 @@ The examples use an app called `my-app`. Its name becomes its Komodo stack name 
 4. Push, and check that the image appears under Packages on GitHub.
 
 New GHCR packages are private, even when the repo is public. Either make the package public, which can't be undone, or let Komodo log in: in Settings > Providers, add a registry account for `ghcr.io` with username `alex9smith` and a classic GitHub token with only the `read:packages` scope. GHCR doesn't accept fine-grained tokens. One account covers every app.
+
+If that account's username or token is wrong, or the Stack names an account that doesn't exist, each deploy stops at its registry login with an error, so `cd-poll` fails and alerts every 5 minutes. A container job is different: its run ignores a failed login and carries on, so it only fails if the image then can't be pulled, and it may run an older image that is already on the server.
 
 If the repo is private, also check that the GitHub token on Komodo's git account can read it.
 
@@ -194,6 +196,14 @@ Copy the `nginx-request` Action and Procedure from `komodo/apps/nginx.toml`. The
 2. Copy the `job-hello` Stack and Procedure from `komodo/procedures.toml`, and change the names, `run_directory` and `service`. Keep the stack name starting with `job-`, which the Grafana dashboard and the silence alert expect, and keep `deploy = false` and `send_alerts = false`.
 
 Don't add a job stack to the `homelab-deploy` pattern. That would start it on every deploy. Each run pulls the repo first, so changes to the compose file take effect at the next run.
+
+## 6. Check its alerts
+
+Every stack gets the same alerts, with no change here (see "Alerts" in README.md):
+
+- Komodo alerts when the app's stack stops or restarts outside a deploy, or a container with a healthcheck fails it.
+- Grafana alerts when the app logs more than 50 error lines in 5 minutes. It counts lines whose level is `error`, `critical` or `fatal`, from a JSON `level` field or the text of the line, and pino-style numeric levels `50` and `60`.
+- Grafana also alerts when the app has logged nothing for 30 minutes. An app that only logs when someone uses it, such as one that only writes an access log, would set this off every night. Add it to the pattern that leaves out `ingress` and `nginx` in `stacks/observability/grafana/provisioning/alerting/rules.yaml`, such as `app!~"job-.+|ingress|nginx|my-app"`. Komodo still alerts if its containers stop.
 
 ## Changing the app
 

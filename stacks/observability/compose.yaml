@@ -50,6 +50,14 @@ services:
     environment:
       GF_SERVER_ROOT_URL: https://grafana.${DOMAIN:?}
       GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?} # Only used on the first start
+      # Browsers reach Grafana over HTTPS through Cloudflare, so its cookies can require it.
+      GF_SECURITY_COOKIE_SECURE: "true"
+      # Otherwise Grafana downloads the latest version of its datasource and app plugins at every start, unpinned.
+      # The image already bundles the Loki datasource, so plugins now change only with the image's version.
+      GF_PLUGINS_PREINSTALL_DISABLED: "true"
+      # The ntfy topic, which grafana/provisioning/alerting/notifications.yaml reads. Keep Grafana's log level at
+      # info: its debug logs print the contact point's URL, topic included, and Alloy sends them to Loki.
+      NTFY_TOPIC: ${NTFY_TOPIC:?}
 
 networks:
   docker-api:

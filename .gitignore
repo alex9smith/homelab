@@ -10,6 +10,8 @@ docs/build_plan.md
 docs/build_progress.md
 .public-guard
 .claude/settings.local.json
+# Written by Komodo into its clone of this repo before each backup run (komodo/procedures.toml).
+.backup.env
 
 # Terraform. State and plan files contain secrets. Commit .terraform.lock.hcl.
 .terraform/

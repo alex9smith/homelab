@@ -59,6 +59,7 @@ file_paths = ["compose.yaml"]
 config_files = [
   { path = "alloy/config.alloy", services = ["alloy"], requires = "Restart" },
   { path = "loki/loki.yaml", services = ["loki"], requires = "Restart" },
+  { path = "grafana/provisioning/alerting/notifications.yaml", services = ["grafana"], requires = "Restart" },
   { path = "grafana/provisioning/alerting/rules.yaml", services = ["grafana"], requires = "Restart" },
   { path = "grafana/provisioning/dashboards/apps-overview.json", services = ["grafana"], requires = "Restart" },
   { path = "grafana/provisioning/dashboards/dashboards.yaml", services = ["grafana"], requires = "Restart" },
@@ -72,4 +73,5 @@ webhook_enabled = false
 environment = """
 DOMAIN = [[DOMAIN]]
 GRAFANA_ADMIN_PASSWORD = [[GRAFANA_ADMIN_PASSWORD]]
+NTFY_TOPIC = [[NTFY_TOPIC]]
 """

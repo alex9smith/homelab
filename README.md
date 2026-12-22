@@ -122,10 +122,10 @@ This is done by hand, once, after [setting up Cloudflare](#setting-up-cloudflare
    sudo docker compose -p komodo -f stacks/komodo/compose.yaml --env-file /etc/komodo/env/core.env --env-file /etc/komodo/env/periphery.env up -d
    ```
 
-4. Save Komodo's keys in a password manager. Its database backups can't be restored without them.
+4. Save Komodo's keys in a password manager, each as a separate item. Its database backups can't be restored without them. The command prints three, each under its name: `encryption.key`, a single line, then `core.key` and `periphery.key`, which may each have several lines. If you saved the first two before `periphery.key` was added here, save it too.
 
    ```sh
-   sudo docker exec komodo-core-1 cat /config/keys/encryption.key /config/keys/core.key
+   for key in encryption core periphery; do echo "== $key.key"; sudo docker exec komodo-core-1 cat "/config/keys/$key.key"; echo; done
    ```
 
 5. Komodo publishes no port, so until ingress is running, reach it through an SSH tunnel. Get its address on the server:
@@ -146,14 +146,15 @@ This is done by hand, once, after [setting up Cloudflare](#setting-up-cloudflare
    | `DOMAIN`                 | No     | The domain, without a subdomain                                                                           |
    | `TUNNEL_TOKEN`           | Yes    | From `terraform output -raw tunnel_token`                                                                 |
    | `GRAFANA_ADMIN_PASSWORD` | Yes    | Generated with `openssl rand -hex 32` and saved in a password manager. Only used on Grafana's first start |
+   | `NTFY_TOPIC`             | Yes    | The ntfy topic for alerts. See [Setting up alerts](#setting-up-alerts)                                   |
 
-   Every user can read the values of variables that aren't secret, including the `homelab-ci` user whose key is in GitHub. Turn on Secret for anything else that identifies the setup, such as an ntfy topic later. `DOMAIN` can stay as it is, because the deploy job already has Komodo's URL.
+   Every user can read the values of variables that aren't secret, including the `homelab-ci` user whose key is in GitHub. Turn on Secret for anything else that identifies the setup. `DOMAIN` can stay as it is, because the deploy job already has Komodo's URL.
 
 10. Create a Resource Sync named `homelab` in Git Repo mode:
     - Account `alex9smith`, repo `alex9smith/homelab`, branch `main`, resource path `komodo`.
     - Turn on Delete Unmatched Resources. Leave Managed, Sync Variables and Sync User Groups off, because this repo is public.
     - Don't add its webhook to GitHub.
-11. Execute the sync. It adds the `komodo` stack, the [scheduled jobs](#scheduled-jobs) and the [backups](#backups), deploys the `ingress`, `observability` and `nginx` stacks, and deletes the unused default builder. `ingress` fails on this first sync, because it joins the networks of the apps in `komodo/apps/`, such as `nginx`, and those don't exist until the apps are running. Run the sync again once the apps are running, and `ingress` deploys.
+11. Execute the sync. It adds the `komodo` stack, the [scheduled jobs](#scheduled-jobs), the [backups](#backups) and the [alerter](#alerts), deploys the `ingress`, `observability` and `nginx` stacks, and deletes the unused default builder. `ingress` fails on this first sync, because it joins the networks of the apps in `komodo/apps/`, such as `nginx`, and those don't exist until the apps are running. Run the sync again once the apps are running, and `ingress` deploys.
 12. Check ingress:
     - `https://whoami.<domain>` and `https://komodo.<domain>` load after an Access login. From now on, use that Komodo URL instead of the SSH tunnel.
     - `https://nginx.<domain>` shows nginx's welcome page after an Access login.
@@ -247,7 +248,7 @@ One variable makes both jobs fail, without changing this repo. Each job reads it
 
 1. In Komodo, under Settings > Variables, create `JOBS_FORCE_FAIL` with the value `true`. It doesn't need to be secret.
 2. Run the `nginx-request` and `job-hello` Procedures from their pages. Both fail, and their logs say they failed on purpose.
-3. Check that an alert arrived for each, saying the Procedure failed. Komodo sends these through its ntfy alerter, so until that alerter exists, check only that each run failed.
+3. Check that an ntfy notification arrived for each, saying the Procedure failed. Komodo sends these through its `ntfy` alerter (see [Alerts](#alerts)).
 4. Delete `JOBS_FORCE_FAIL`, or set it to `false`, and run both Procedures again. Both finish without errors.
 
 While the variable is `true`, every scheduled run fails and alerts too.
@@ -295,11 +296,86 @@ One variable makes every dump fail, without changing this repo. The `homelab-scr
 
 1. In Komodo, under Settings > Variables, create `BACKUP_FORCE_FAIL` with the value `true`. It doesn't need to be secret.
 2. Run the `nightly-backups` Procedure. It fails, and its log says each dump failed on purpose. No backup file is written or changed.
-3. Check that an alert arrived saying the Procedure failed. Komodo sends these through its ntfy alerter, so until that alerter exists, check only that the run failed.
+3. Check that an ntfy notification arrived saying the Procedure failed. Komodo sends these through its `ntfy` alerter (see [Alerts](#alerts)).
 4. To test the empty-file check too, set the variable to `empty` and run it again. It fails, saying each dump is empty.
 5. Delete `BACKUP_FORCE_FAIL`, or set it to `false`, and run `nightly-backups` again. It finishes without errors.
 
 While the variable is `true` or `empty`, the 01:30 run fails and alerts too. It doesn't affect `komodo-database-backup`.
+
+## Alerts
+
+Alerts go to a topic on [ntfy.sh](https://ntfy.sh), from two places:
+
+- **Komodo's `ntfy` alerter**, in `komodo/alerters.toml`. It sends when a stack stops, crashes or restarts outside a deploy, a container fails its healthcheck, a Procedure or Action fails, Komodo loses the server or Docker on it, or memory or a disk is too full. Deploys and syncs run in Procedures (`homelab-deploy`, `cd-poll`), so a failed deploy or sync arrives as a failed Procedure, like a failed job or backup. A deploy or sync you start from Komodo's UI and that fails doesn't alert: its page shows the failure.
+- **Grafana's `ntfy` contact point**, in `stacks/observability/grafana/provisioning/alerting/notifications.yaml`. It sends Grafana's alert rules: an app logging more than 50 error lines in 5 minutes, or an app that has logged nothing for 30 minutes. When a rule can't query Loki, it sends `DatasourceError` and the rule's title instead, so a Loki outage doesn't look like an app's problem.
+
+Komodo's thresholds are in `komodo/server.toml`: memory at 90% and 95%, and each disk at 85% and 95%. Komodo checks the disk Docker runs on and the disks holding `/srv/data` and `/srv/backups`. CPU alerts show in Komodo's UI only.
+
+The topic is the only thing that keeps the alerts private: anyone who knows it can read them, and they name the apps and link to Komodo's URL. So it is a long random name, kept in the `NTFY_TOPIC` secret variable in Komodo and never in this repo.
+
+### Setting up alerts
+
+1. Make a topic name, and keep it in a password manager:
+
+   ```sh
+   openssl rand -hex 24
+   ```
+
+2. Add it to `.public-guard` in your clone, so the [public guard](#public-guard) stops it from being committed.
+3. In Komodo, under Settings > Variables, create `NTFY_TOPIC` with the topic as its value, and turn on Secret.
+4. In the ntfy app on your phone, subscribe to the topic on the `ntfy.sh` server.
+5. Check that the push that added alerts has deployed: the Alerters page in Komodo lists `ntfy`. If it doesn't, run `homelab-deploy`.
+6. Deploy the `observability` stack from its page in Komodo. Grafana reads the topic only when it starts, so do this whenever `NTFY_TOPIC` changes. Komodo's alerter reads it each time it sends.
+7. On the server, run `git pull` in the clone, then the command from step 3 of [setting up Komodo](#setting-up-komodo). This restarts Komodo with the data and backup disks in its disk checks.
+8. In Komodo, open Alerters > `ntfy` and run Test Alerter. A notification arrives.
+9. In Grafana, open Alerting > Contact points. `ntfy` is listed, with a webhook integration. It is provisioned from the file, so it can't be changed in Grafana. The [Grafana test below](#testing-alerts) sends a real alert through it.
+10. Grafana no longer downloads plugins when it starts, and uses the versions in its image. Before this, it may have downloaded newer ones into its data volume, which would stay in use. This stops Grafana, lists them and removes them, then starts it again. Komodo sends an alert when Grafana stops, and another when it starts:
+
+    ```sh
+    sudo docker stop observability-grafana-1
+    sudo docker run --rm -v observability_grafana-data:/data alpine:3.25.1@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e sh -c 'ls -A /data/plugins; rm -rf /data/plugins/* /data/plugins/.[!.]*'
+    sudo docker start observability-grafana-1
+    ```
+
+    Then check that the dashboards still show logs, which shows that the Loki datasource in the image works.
+
+### Testing alerts
+
+The jobs and backups each have a test of their failure alert, which now also checks ntfy:
+
+- **Jobs (A7):** [Testing the failure alert](#testing-the-failure-alert). Each forced failure sends a notification that the Procedure failed.
+- **Backups (A8):** [Testing the backup failure alert](#testing-the-backup-failure-alert). The forced failure sends a notification that `nightly-backups` failed.
+
+**A stopped app (A9, Komodo).** On the server, stop nginx's container without telling Komodo:
+
+```sh
+sudo docker stop nginx-nginx-1
+```
+
+Within a minute, a notification says the `nginx` stack's state changed. Start it again with Deploy on the stack's page in Komodo.
+
+**An app logging errors (A9, Grafana).** Run a throwaway container that logs an error line every second for 6 minutes. Its labels make Alloy treat it as an app called `job-error-test`, so it needs no change to this repo, and its name starting with `job-` keeps it out of the silence alert. It logs JSON with pino's numeric level 50, which the alert counts as an error:
+
+```sh
+sudo docker run --rm --network none \
+  --label com.docker.compose.project=job-error-test --label com.docker.compose.service=loop \
+  alpine:3.25.1@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e sh -c 'i=0; while [ $i -lt 360 ]; do i=$((i + 1)); echo "{\"level\":50,\"msg\":\"error test $i\"}"; sleep 1; done'
+```
+
+About 3 to 5 minutes after it starts, a notification says `job-error-test` logged more than 50 error lines in 5 minutes. Another says it resolved, about 5 to 10 minutes after the container exits. The Apps overview dashboard shows the errors under `job-error-test`. To test a text level instead, replace `50` with `"error"`.
+
+The silence alert isn't part of these tests. It fires 35 to 40 minutes after an app's last line (see [docs/DECISIONS.md](docs/DECISIONS.md)).
+
+### Replacing ntfy
+
+The ntfy server's URL is written in exactly two places, which also fill in the topic. To move to another service, change both:
+
+| Where                                                                   | What                                                                                                                                                                                          |
+| ----------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `komodo/alerters.toml`                                                  | The `ntfy` alerter: `endpoint.type` and `endpoint.params.url`, which is `https://ntfy.sh/[[NTFY_TOPIC]]`. Komodo also has Slack, Discord, Pushover and Custom (a JSON webhook) endpoint types |
+| `stacks/observability/grafana/provisioning/alerting/notifications.yaml` | The `ntfy` contact point: its `type`, and `settings`, whose `url` is `https://ntfy.sh/$NTFY_TOPIC`. The `ntfy` templates there write ntfy's plain-text message                                |
+
+The topic itself is the `NTFY_TOPIC` secret variable in Komodo. The observability Stack passes it to Grafana as an environment variable, in `komodo/stacks-core.toml` and `stacks/observability/compose.yaml`. A new service's secret, such as a webhook URL or token, can replace it the same way. If the new contact point has another name, change `receiver` in the policy in `notifications.yaml` too, and add the old one's `uid`, `ntfy`, to a `deleteContactPoints` list there, or Grafana keeps it.
 
 ## Adding and rolling back apps
 

@@ -25,8 +25,9 @@ groups:
             model:
               refId: A
               queryType: instant
-              # Loki sets detected_level from a level field, or from the text of the line.
-              expr: sum by (app) (count_over_time({app=~".+"} | detected_level=~"error|critical|fatal" [5m]))
+              # Loki sets detected_level from a level field, or from the text of the line. Loggers such as pino write
+              # numeric levels, which Loki keeps as they are: 50 is error and 60 is fatal.
+              expr: sum by (app) (count_over_time({app=~".+"} | detected_level=~"error|critical|fatal|50|60" [5m]))
           - refId: B
             datasourceUid: __expr__
             model:
@@ -68,9 +69,11 @@ groups:
               refId: A
               queryType: instant
               # Finds apps that logged in the last 24 hours but not in the last 30 minutes. Jobs run and exit, so they
-              # are left out. To leave out an app that is normally quiet, add it to the pattern: app!~"job-.+|<app>"
+              # are left out. So are apps that only log when they are used, which would fire every night: ingress
+              # (Traefik's access log) and nginx. To leave out another, add it to the pattern: app!~"job-.+|...|<app>"
+              # Komodo's alerts still cover these apps' containers stopping (see docs/DECISIONS.md).
               expr: >-
-                sum by (app) (count_over_time({app=~".+", app!~"job-.+"}[24h]))
+                sum by (app) (count_over_time({app=~".+", app!~"job-.+|ingress|nginx"}[24h]))
                 unless
                 sum by (app) (count_over_time({app=~".+"}[30m]))
           - refId: B

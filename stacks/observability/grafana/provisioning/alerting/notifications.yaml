@@ -1,0 +1,52 @@
+apiVersion: 1
+
+# Where Grafana's alerts go. This file is one of the two places the ntfy URL is defined. The other is Komodo's
+# alerter, and "Replacing ntfy" in README.md lists both.
+#
+# The topic comes from Grafana's NTFY_TOPIC environment variable, which the observability Stack sets from the
+# NTFY_TOPIC secret variable in Komodo, so it is never in this repo. Grafana replaces $NAME with the environment
+# variable NAME everywhere in this file except the templates, so keep $ out of the contact point and the policy.
+
+# Grafana has no ntfy integration, so a webhook posts plain text to the topic. These templates write that text.
+templates:
+  - orgId: 1
+    name: ntfy
+    template: |
+      {{ define "ntfy.message" -}}
+      {{ range .Alerts.Firing }}Firing: {{ template "ntfy.alert" . }}
+      {{ end }}{{ range .Alerts.Resolved }}Resolved: {{ template "ntfy.alert" . }}
+      {{ end }}
+      {{- end }}
+
+      {{ define "ntfy.alert" -}}
+      {{- /* When a rule can't query Loki, or gets no data, Grafana sends an alert named DatasourceError or
+      DatasourceNoData, with the rule's title in rulename. It keeps the rule's annotations, whose summary then
+      reads "<no value> ...", so these are checked first. */ -}}
+      {{ if eq .Labels.alertname "DatasourceError" "DatasourceNoData" }}{{ .Labels.alertname }}: {{ .Labels.rulename }}{{ with .Annotations.Error }} ({{ . }}){{ end }}
+      {{- else if .Annotations.summary }}{{ .Annotations.summary }}
+      {{- else }}{{ .Labels.alertname }}{{ end }}
+      {{- end }}
+
+contactPoints:
+  - orgId: 1
+    name: ntfy
+    receivers:
+      - uid: ntfy
+        type: webhook
+        settings:
+          url: https://ntfy.sh/$NTFY_TOPIC
+          httpMethod: POST
+          headers:
+            Content-Type: "text/plain; charset=utf-8"
+            Title: Grafana alert
+          payload:
+            template: '{{ template "ntfy.message" . }}'
+
+# Sends every alert to ntfy, one notification per rule and app. This replaces Grafana's default policy.
+policies:
+  - orgId: 1
+    receiver: ntfy
+    group_by: [alertname, app]
+    group_wait: 30s
+    group_interval: 5m
+    repeat_interval: 12h

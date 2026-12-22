@@ -1,0 +1,26 @@
+# Sends Komodo's alerts to ntfy. This is one of the two places the ntfy URL is defined. The other is Grafana's
+# contact point, and "Replacing ntfy" in README.md lists both.
+#
+# The topic is the NTFY_TOPIC secret variable, created in Komodo's UI only, never in this repo. Komodo fills it in
+# each time it sends an alert, and hides the URL in its logs. Anyone who knows the topic can read the alerts.
+[[alerter]]
+name = "ntfy"
+[alerter.config]
+enabled = true
+endpoint.type = "Ntfy"
+endpoint.params.url = "https://ntfy.sh/[[NTFY_TOPIC]]"
+# Komodo has no alert of its own for a failed deploy or sync. Deploys and syncs run in Procedures (homelab-deploy,
+# cd-poll), so they alert as a failed Procedure, as do the jobs and backups. See docs/DECISIONS.md.
+alert_types = [
+  # A stack stopped, crashed or restarted outside a deploy, or a container failed its healthcheck.
+  "StackStateChange",
+  "StackUnhealthy",
+  "ProcedureFailed",
+  "ActionFailed",
+  # Komodo can't reach Periphery, or Docker on the server.
+  "ServerUnreachable",
+  "ServerDockerUnavailable",
+  # Thresholds are set on the server, in komodo/server.toml.
+  "ServerMem",
+  "ServerDisk",
+]

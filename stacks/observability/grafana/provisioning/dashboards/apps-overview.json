@@ -114,7 +114,7 @@
             "uid": "loki"
           },
           "queryType": "range",
-          "expr": "sum by (app) (count_over_time({app=~\"$app\"} | detected_level=~\"error|critical|fatal\" [$__auto]))",
+          "expr": "sum by (app) (count_over_time({app=~\"$app\"} | detected_level=~\"error|critical|fatal|50|60\" [$__auto]))",
           "legendFormat": "{{app}}"
         }
       ],

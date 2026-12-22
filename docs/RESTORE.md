@@ -77,11 +77,17 @@ Restore with the command in step 4. Roles that exist give `already exists` error
 The dump drops and recreates each table, so it restores over the running server. It includes the `mysql` database, so users and passwords go back to how they were at the time of the backup.
 
 1. In Komodo, stop every service of the app except the database, or stop the stack and start only the database container with `sudo docker start <app>-<db service>-1`.
-2. Restore, as root, with the password from the container's environment. In a MySQL container, use `mysql` instead of `mariadb`:
+2. Restore, as root, with the root password from the container's environment. Like the backup, this reads the password from the file that `MARIADB_ROOT_PASSWORD_FILE` or `MYSQL_ROOT_PASSWORD_FILE` names, if the container has one, and otherwise from `MARIADB_ROOT_PASSWORD` or `MYSQL_ROOT_PASSWORD`. It uses `mysql` in a container without `mariadb`:
 
    ```sh
    sudo gunzip -c /srv/backups/<app>/<date>_mariadb.sql.gz |
-     sudo docker exec -i <app>-<db service>-1 sh -c 'MYSQL_PWD="${MARIADB_ROOT_PASSWORD:-$MYSQL_ROOT_PASSWORD}" exec mariadb --user=root'
+     sudo docker exec -i <app>-<db service>-1 sh -c '
+       if [ -n "${MARIADB_ROOT_PASSWORD_FILE:-}" ]; then MYSQL_PWD="$(cat "$MARIADB_ROOT_PASSWORD_FILE")"
+       elif [ -n "${MYSQL_ROOT_PASSWORD_FILE:-}" ]; then MYSQL_PWD="$(cat "$MYSQL_ROOT_PASSWORD_FILE")"
+       else MYSQL_PWD="${MARIADB_ROOT_PASSWORD:-${MYSQL_ROOT_PASSWORD:-}}"
+       fi
+       export MYSQL_PWD
+       if command -v mariadb >/dev/null 2>&1; then exec mariadb --user=root; else exec mysql --user=root; fi'
    ```
 
 3. Start the stack in Komodo.
@@ -91,14 +97,20 @@ The dump drops and recreates each table, so it restores over the running server.
 `mongorestore` reads the archive, and `--drop` replaces each collection that is in it. The archive is gzipped inside, so pass it as it is with `--gzip`.
 
 1. In Komodo, stop every service of the app except the database.
-2. Copy the archive into the container and restore it. Without a root user in the container's environment, leave out the `printf` and the two user options:
+2. Copy the archive into the container and restore it. Like the backup, this logs in as the root user from the container's environment, if it has one, with the password from the file that `MONGO_INITDB_ROOT_PASSWORD_FILE` names, or else from `MONGO_INITDB_ROOT_PASSWORD`:
 
    ```sh
    sudo docker cp /srv/backups/<app>/<date>_mongodb.archive <app>-<db service>-1:/tmp/restore.archive
    sudo docker exec <app>-<db service>-1 sh -c '
-     printf "%s\n" "$MONGO_INITDB_ROOT_PASSWORD" |
-       mongorestore --archive=/tmp/restore.archive --gzip --drop \
+     if [ -n "${MONGO_INITDB_ROOT_PASSWORD_FILE:-}" ]; then pw="$(cat "$MONGO_INITDB_ROOT_PASSWORD_FILE")"
+     else pw="${MONGO_INITDB_ROOT_PASSWORD:-}"
+     fi
+     if [ -n "${MONGO_INITDB_ROOT_USERNAME:-}" ]; then
+       printf "%s\n" "$pw" | mongorestore --archive=/tmp/restore.archive --gzip --drop \
          --username="$MONGO_INITDB_ROOT_USERNAME" --authenticationDatabase=admin
+     else
+       mongorestore --archive=/tmp/restore.archive --gzip --drop
+     fi
      rc=$?; rm -f /tmp/restore.archive; exit $rc'
    ```
 
@@ -122,7 +134,7 @@ The backup is a complete database file. Put it back with the app stopped, and re
 
    ```sh
    sudo gunzip -c /srv/backups/<app>/<date>_sqlite.db.gz |
-     sudo docker run --rm -i -v <volume>:/data alpine:3.25.1 \
+     sudo docker run --rm -i -v <volume>:/data alpine:3.25.1@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e \
        sh -c 'cp -p "/data/$1" "/data/$1.before-restore" && cat > "/data/$1" && rm -f "/data/$1-wal" "/data/$1-shm"' sh <db file>
    ```
 
@@ -144,7 +156,7 @@ The archive holds the contents of the directory or volume, with each file's owne
    For a named volume, empty it and unpack the archive into it:
 
    ```sh
-   sudo docker run --rm -i -v <volume>:/data alpine:3.25.1 \
+   sudo docker run --rm -i -v <volume>:/data alpine:3.25.1@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e \
      sh -c 'find /data -mindepth 1 -delete && tar -xzpf - -C /data' < /srv/backups/<app>/<date>_files.tar.gz
    ```
 
@@ -154,7 +166,7 @@ The archive holds the contents of the directory or volume, with each file's owne
 
 Restore Komodo from its own backup, made at 01:15 by the `komodo-database-backup` Procedure. The nightly Postgres dump from `scripts/backup/komodo.sh` can't restore Komodo: it proves that the postgres backup works, which is what [Testing a restore](#testing-a-restore-a10) checks. FerretDB keeps its list of collections and indexes in tables that belong to the DocumentDB extension, and `pg_dumpall` leaves out the data of such tables, so in a restored copy the collections' data is there but FerretDB can't find it.
 
-Komodo's backup needs Komodo's keys from step 4 of [setting up Komodo](../README.md#setting-up-komodo). Komodo encrypts secrets in its database with `encryption.key`, and doesn't start with a different one. Periphery rejects a Core without the same `core.key`.
+Komodo's backup needs Komodo's keys from step 4 of [setting up Komodo](../README.md#setting-up-komodo). Komodo encrypts secrets in its database with `encryption.key`, and doesn't start with a different one. Periphery rejects a Core without the same `core.key`. The restored database pins Periphery's public key on the `home` Server, so Core rejects a Periphery without the same `periphery.key` until you accept its new key.
 
 To rebuild Komodo from its own backup on an empty server, or after removing the `komodo` stack's volumes:
 
@@ -180,19 +192,23 @@ To rebuild Komodo from its own backup on an empty server, or after removing the 
        -e KOMODO_CLI_DATABASE_TARGET_USERNAME=komodo \
        -e KOMODO_CLI_DATABASE_TARGET_PASSWORD \
        -e KOMODO_CLI_DATABASE_TARGET_DB_NAME=komodo \
-       ghcr.io/moghtech/komodo-cli:2.4.0 km database restore -y'
+       ghcr.io/moghtech/komodo-cli:2.4.0@sha256:6e58a262fd94fbf031ede79f8bb94b32eca93ee4802755753609054b6c9e5d9d km database restore -y'
    ```
 
    To restore an older backup, add `--restore-folder <folder name>` after `-y`. Komodo's restore doesn't clear the database first, so restore only into an empty one.
 
-4. Put the saved `encryption.key` and `core.key` back into the `keys` volume, before Core starts for the first time:
+4. Put the saved keys back into the `keys` volume, before Core and Periphery start for the first time. Paste each key exactly as you saved it, all of its lines, then press Enter and Ctrl-D:
 
    ```sh
-   sudo docker run --rm -i -v komodo_keys:/keys alpine:3.25.1 sh -c 'umask 077; cat > /keys/encryption.key'   # paste, then Ctrl-D
-   sudo docker run --rm -i -v komodo_keys:/keys alpine:3.25.1 sh -c 'umask 077; cat > /keys/core.key'         # paste, then Ctrl-D
+   sudo docker run --rm -i -v komodo_keys:/keys alpine:3.25.1@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e sh -c 'umask 077; cat > /keys/encryption.key'
+   sudo docker run --rm -i -v komodo_keys:/keys alpine:3.25.1@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e sh -c 'umask 077; cat > /keys/core.key'
+   sudo docker run --rm -i -v komodo_keys:/keys alpine:3.25.1@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e sh -c 'umask 077; cat > /keys/periphery.key'
    ```
 
+   If you don't have `periphery.key`, because it wasn't saved at setup, skip the last command. Periphery then makes a new key when it starts.
+
 5. Start the rest of Komodo with `sudo $compose up -d`, which is the command from step 3 of [setting up Komodo](../README.md#setting-up-komodo).
+6. Log in to Komodo and open the Servers page. `home` connects within a minute. If Periphery has a new key, Komodo shows `home` as not connected, because the restored database expects the old key. Open `home`, check that the key Komodo offers to accept is the one Periphery printed when it started (`sudo $compose logs periphery`), and accept it. Then save the new `periphery.key` as in step 4 of [setting up Komodo](../README.md#setting-up-komodo).
 
 ## Testing a restore (A10)
 

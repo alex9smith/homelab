@@ -16,3 +16,11 @@ api:
 
 accessLog:
   format: json
+  fields:
+    defaultMode: keep
+    # Query strings can hold tokens, and every line goes to Loki. Paths are logged without them.
+    queryParameters:
+      defaultMode: drop
+    # Headers hold Cloudflare Access tokens and cookies.
+    headers:
+      defaultMode: drop
