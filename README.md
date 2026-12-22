@@ -1,6 +1,6 @@
 # Homelab
 
-The IaC and config for my home server: one Linux machine running each app as a separate Docker Compose stack. [Komodo](https://komo.do) deploys the stacks, Renovate updates them, and a Cloudflare Tunnel with Traefik serves them.
+The IaC and config for a home server: one Linux machine running each app as a separate Docker Compose stack. [Komodo](https://komo.do) deploys the stacks, Renovate updates them, and a Cloudflare Tunnel with Traefik serves them.
 
 This repo is public. Secrets, the domain, email addresses, subdomains and other identifying values are never committed. Config refers to them as variables.
 
@@ -8,8 +8,8 @@ This repo is public. Secrets, the domain, email addresses, subdomains and other 
 
 - **Komodo** runs every stack, the scheduled jobs and the nightly backups. Its config is the TOML in `komodo/`, applied by a Resource Sync that also deletes anything in Komodo that isn't in those files.
 - **This repo deploys itself.** Every push to `main` runs the checks in `.github/workflows/validate.yml`. Once they pass, a `deploy` job asks Komodo to run the `homelab-deploy` Procedure, which runs the sync and redeploys whichever stacks changed. Pull requests never deploy.
-- **Renovate** keeps image versions current. Most minor and patch updates, and every cloudflared update, merge themselves between 02:00 and 06:00, once they're a day old. Other major updates, and all Komodo and FerretDB updates, come as pull requests for me to merge.
-- **My own apps** keep their compose file in their own repo, and their CI pushes images to GHCR. Komodo's `cd-poll` Procedure checks every 5 minutes for new images and compose changes and deploys them. Its schedule is off until the first own app is added.
+- **Renovate** keeps image versions current. Most minor and patch updates, and every cloudflared update, merge themselves between 02:00 and 06:00, once they're a day old. Other major updates, and all Komodo and FerretDB updates, come as pull requests to merge by hand.
+- **First-party apps** keep their compose file in their own repo, and their CI pushes images to GHCR. Komodo's `cd-poll` Procedure checks every 5 minutes for new images and compose changes and deploys them. Its schedule is off until a first-party app is added.
 - **Ingress:** one Cloudflare Tunnel sends every subdomain to Traefik, which routes by hostname. Cloudflare Access puts a login in front of everything. No ports are open on the router or the server.
 - **Logs and alerts:** Grafana Alloy sends every container's logs to Loki, which keeps them for 30 days, and Grafana has the dashboards. Alerts from Komodo and Grafana go to an ntfy topic.
 
@@ -22,7 +22,7 @@ The stacks:
 | `observability` | socket-proxy, alloy, loki, grafana  | `homelab-deploy`                        |
 | `nginx`         | web, an example third-party app     | `homelab-deploy`                        |
 | `job-hello`     | hello, an example container job     | Never: its Procedure runs it once a day |
-| An own app      | As in its repo                      | `cd-poll`                               |
+| First-party app | As in its repo                      | `cd-poll`                               |
 
 ## Where things live
 

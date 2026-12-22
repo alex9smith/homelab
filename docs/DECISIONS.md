@@ -61,21 +61,21 @@ The plan had these as dashboard steps. `terraform/cloudflare/` now creates the s
 
 Choosing a Zero Trust team name and creating the API token are still done in the dashboard. Existing DNS records aren't in Terraform, so it can't change them.
 
-## 2026-12-20: `cd-poll` deploys own apps every 5 minutes, instead of using Auto Update
+## 2026-12-20: `cd-poll` deploys first-party apps every 5 minutes, instead of using Auto Update
 
 The plan had `cd-poll` run `BatchDeployStackIfChanged`, then `GlobalAutoUpdate` for stacks with Auto Update on. In Komodo v2.4.0, `GlobalAutoUpdate` reuses an image digest it looked up in the last 10 minutes, so a new `:main` image would go live 10 to 15 minutes after the push, not about 5.
 
-This is the plan's fallback for `cd-poll`, with one change. Its only stage runs `BatchDeployStack` on the own apps. Each deploy pulls the repo and runs `docker compose pull`, which always asks the registry, then `docker compose up -d`, which only recreates containers whose image or config changed. A separate `BatchPullStack` stage would pull every image twice, so it isn't used. Own-app stacks don't turn on Auto Update.
+This is the plan's fallback for `cd-poll`, with one change. Its only stage runs `BatchDeployStack` on the first-party apps. Each deploy pulls the repo and runs `docker compose pull`, which always asks the registry, then `docker compose up -d`, which only recreates containers whose image or config changed. A separate `BatchPullStack` stage would pull every image twice, so it isn't used. First-party app stacks don't turn on Auto Update.
 
 - New images and compose file changes both go live within about 5 minutes.
-- Every image in an own app's compose file is checked every 5 minutes. Images that aren't the app's own, such as a database, use an exact version and `pull_policy: missing`, which also keeps Docker Hub's pull limits out of reach.
-- Komodo records a deploy for each own app every 5 minutes, even when nothing changed.
+- Every image in a first-party app's compose file is checked every 5 minutes. Images that aren't the app's own, such as a database, use an exact version and `pull_policy: missing`, which also keeps Docker Hub's pull limits out of reach.
+- Komodo records a deploy for each first-party app every 5 minutes, even when nothing changed.
 
-## 2026-12-20: own apps' environments are changed, and rolled back, in their TOML files
+## 2026-12-20: first-party apps' environments are changed, and rolled back, in their TOML files
 
-The plan was to roll back an own app by setting `IMAGE_TAG` in its environment in Komodo's UI. The Resource Sync overwrites UI edits, so the next sync would undo the rollback. `IMAGE_TAG` is set in `komodo/apps/<app>.toml` instead, and the sync applies it.
+The plan was to roll back a first-party app by setting `IMAGE_TAG` in its environment in Komodo's UI. The Resource Sync overwrites UI edits, so the next sync would undo the rollback. `IMAGE_TAG` is set in `komodo/apps/<app>.toml` instead, and the sync applies it.
 
-## 2026-12-20: an own app is added in two commits
+## 2026-12-20: a first-party app is added in two commits
 
 `ingress` can't deploy until the new app's network exists. The sync deploys every changed stack at the same time, so the app is deployed first, and its route and network entry are added in a second commit.
 
@@ -107,7 +107,7 @@ By default, Komodo also lets every user create resources, with Write and Execute
 
 ## 2026-12-21: Renovate doesn't wait a day for Komodo and FerretDB images
 
-Renovate only knows release dates for Docker Hub images. By default it holds back any update without a date, so it would never offer Komodo or FerretDB updates, which are on GHCR. Their rule sets `minimumReleaseAge` to `0 days`. They never automerge, so a pull request opens as soon as a version is out, and Alex decides when to merge it.
+Renovate only knows release dates for Docker Hub images. By default it holds back any update without a date, so it would never offer Komodo or FerretDB updates, which are on GHCR. Their rule sets `minimumReleaseAge` to `0 days`. They never automerge, so a pull request opens as soon as a version is out, and the owner decides when to merge it.
 
 Other GHCR images keep the 1-day wait, so Renovate never offers their updates. ADDING-AN-APP.md says how to handle a third-party app with one.
 
@@ -117,7 +117,7 @@ Tags of `ghcr.io/ferretdb/postgres-documentdb` look like `17-0.107.0-ferretdb-2.
 
 ## 2026-12-21: Renovate never automerges the Cloudflare Terraform provider
 
-Renovate also finds the provider version in `terraform/cloudflare/`. CI doesn't run Terraform, so an automerged bump would change the repo without changing Cloudflare, and the next manual apply would pick it up untested. Updates from the `terraform` manager always open a pull request, and Alex applies them by hand, as SETUP.md describes.
+Renovate also finds the provider version in `terraform/cloudflare/`. CI doesn't run Terraform, so an automerged bump would change the repo without changing Cloudflare, and the next manual apply would pick it up untested. Updates from the `terraform` manager always open a pull request, and the owner applies them by hand, as SETUP.md describes.
 
 ## 2026-12-21: nginx starts on 1.29.8
 
@@ -125,11 +125,11 @@ Renovate also finds the provider version in `terraform/cloudflare/`. CI doesn't 
 
 ## 2026-12-21: Komodo keeps Updates for 30 days
 
-Komodo records an Update for every run and deploy, and keeps them forever by default. Once there is an own app, `cd-poll` adds one per own app every 5 minutes, about 288 a day each, plus its own run, so the database would keep growing. `KOMODO_KEEP_UPDATES_FOR_DAYS` is set to 30 in `stacks/komodo/compose.yaml`, which matches Loki's log retention. Komodo always keeps the latest run of each Procedure, Build, Repo and Action. It takes effect when Komodo is started from that file.
+Komodo records an Update for every run and deploy, and keeps them forever by default. Once there is a first-party app, `cd-poll` adds one per first-party app every 5 minutes, about 288 a day each, plus its own run, so the database would keep growing. `KOMODO_KEEP_UPDATES_FOR_DAYS` is set to 30 in `stacks/komodo/compose.yaml`, which matches Loki's log retention. Komodo always keeps the latest run of each Procedure, Build, Repo and Action. It takes effect when Komodo is started from that file.
 
 ## 2026-12-21: Renovate never automerges GitHub Actions updates
 
-Renovate also finds the actions in `.github/workflows/`, which are pinned to commit SHAs. They run in the checks that every deploy waits for, so an automerged update would run new third-party code there without anyone reading it, and a compromised action could make broken config pass. The `deploy` job, which holds the Komodo and Access secrets, uses no actions. Updates from the `github-actions` manager therefore always open a pull request, and Alex merges them by hand. Merging one deploys like any other push.
+Renovate also finds the actions in `.github/workflows/`, which are pinned to commit SHAs. They run in the checks that every deploy waits for, so an automerged update would run new third-party code there without anyone reading it, and a compromised action could make broken config pass. The `deploy` job, which holds the Komodo and Access secrets, uses no actions. Updates from the `github-actions` manager therefore always open a pull request, and the owner merges them by hand. Merging one deploys like any other push.
 
 ## 2026-12-22: how the scheduled jobs are set up
 
@@ -138,7 +138,7 @@ Renovate also finds the actions in `.github/workflows/`, which are pinned to com
 - **A failed run fails the Procedure.** Komodo v2.4.0 fails a `RunStackService` when `docker compose run` exits non-zero, and a Procedure fails, and alerts, when one of its executions fails. So U7's fallback isn't needed. This is from Komodo's source, and still needs a forced failure on the server to confirm it.
 - **The HTTP job sets `Host` through a custom client.** Actions run on Deno, whose `fetch` drops a `Host` header unless it comes from `Deno.createHttpClient({ allowHost: true })`, which is stable in the Deno 2.9.8 that Komodo 2.4.0 ships. Komodo Core reaches Traefik as `traefik` on the `ingress` network, the same name cloudflared uses. The Action's own failure alert is off, so a failure alerts once, from the Procedure.
 - **The domain comes from the `DOMAIN` variable.** Komodo v2.4.0 fills in variables in an Action's script and its `arguments`. The hostname is passed as an argument, `nginx.[[DOMAIN]]`, because arguments are safely quoted into the script, and because Komodo would treat any double square brackets in the script as a variable.
-- **Failures are forced with a variable.** Both jobs fail when a Komodo variable `JOBS_FORCE_FAIL` is `true`: the Action through its arguments, and the container through its Stack's environment. Komodo leaves a variable that doesn't exist as written, so the jobs run as normal without it, and Alex only creates it to test the alert. This uses the scheduled Procedures themselves, and changes nothing in the repo. A `command` override in the Procedure would have needed a commit to switch on and off.
+- **Failures are forced with a variable.** Both jobs fail when a Komodo variable `JOBS_FORCE_FAIL` is `true`: the Action through its arguments, and the container through its Stack's environment. Komodo leaves a variable that doesn't exist as written, so the jobs run as normal without it, and the owner only creates it to test the alert. This uses the scheduled Procedures themselves, and changes nothing in the repo. A `command` override in the Procedure would have needed a commit to switch on and off.
 - **Schedules.** The HTTP job runs every hour from 07:20 to 23:20 and the container job at 07:30, so neither runs during the nightly backups or Renovate's 02:00 to 06:00 automerge window, when a restart could make the HTTP job fail. The container job waits 10 seconds before exiting, because Alloy looks for new containers every 5 seconds.
 
 ## 2026-12-22: how the backups are set up
@@ -162,7 +162,7 @@ Renovate also finds the actions in `.github/workflows/`, which are pinned to com
 - **Komodo has no alert type for a failed deploy or sync.** Deploys and syncs reach the server through `homelab-deploy` and `cd-poll`, so they alert as `ProcedureFailed`, as the jobs and backups do. A deploy or sync started by hand from the UI that fails doesn't alert, and its page shows the failure. The alerter sends stack state changes and failed healthchecks, failed Procedures and Actions, the server or its Docker being unreachable, and memory and disk usage. It leaves out CPU, which spikes during image pulls, image update notices, because Renovate handles updates, sync pending notices, because `homelab-deploy` applies every push to `main` anyway, and version mismatches, because Komodo's two images are updated together by hand.
 - **Thresholds.** Disk alerts open at 85%, as planned, and become critical at 95%. Memory alerts open at 90% and become critical at 95%, because Komodo's default of 75% would be normal on this server. Komodo counts memory in use without the page cache. Komodo only checked the disk Docker runs on, so Periphery now also checks the disks of `/srv/data` and `/srv/backups`. That's in `stacks/komodo/compose.yaml`, so it takes effect when Komodo is restarted by hand, as SETUP.md says.
 - **Grafana posts to ntfy through a webhook.** Grafana 13.4 has no ntfy integration. Its webhook contact point posts to the topic's URL, with a custom payload written by a provisioned template, because ntfy shows the body as the message and Grafana's default JSON would be unreadable. The template writes one line per alert, from its summary. When a rule can't query Loki, Grafana 13.4 sends an alert named `DatasourceError` (or `DatasourceNoData`) that keeps the rule's annotations, so its summary would read `<no value> logged ...` and look like an app's problem. The template checks for those names first, and writes the name, the rule's title and Grafana's error instead. One file holds the template, the contact point and the notification policy, which sends every alert to ntfy, grouped by rule and app, and repeats one still firing every 12 hours.
-- **Grafana's topic comes from its environment.** Grafana fills in `$NTFY_TOPIC` in provisioning files from its environment, and the observability Stack sets that from the `[[NTFY_TOPIC]]` variable, as it does for the admin password. Grafana stores the URL it filled in, topic included, unencrypted in its database. The webhook's URL field isn't one of Grafana's secure fields, so any Grafana user who can read contact points sees it, which includes Viewers and Editors by default. Alex is the only user, so this is accepted, but anyone given a Grafana login can read the alerts too. Its debug logs also print the URL, so Grafana's log level must stay at the default, info. Its errors redact the URL.
+- **Grafana's topic comes from its environment.** Grafana fills in `$NTFY_TOPIC` in provisioning files from its environment, and the observability Stack sets that from the `[[NTFY_TOPIC]]` variable, as it does for the admin password. Grafana stores the URL it filled in, topic included, unencrypted in its database. The webhook's URL field isn't one of Grafana's secure fields, so any Grafana user who can read contact points sees it, which includes Viewers and Editors by default. The owner is the only user, so this is accepted, but anyone given a Grafana login can read the alerts too. Its debug logs also print the URL, so Grafana's log level must stay at the default, info. Its errors redact the URL.
 - **ntfy sees the domain.** Komodo's notifications link to Komodo's URL. That's accepted: only someone with the topic can read them.
 - **If `NTFY_TOPIC` is missing,** Komodo leaves `[[NTFY_TOPIC]]` as written, in the alerter's URL and in Grafana's environment. ntfy refuses that as a topic name, so alerts fail to send rather than going to a public topic. Komodo's alerter picks up the variable at its next alert, and Grafana when the observability stack is next deployed, which SETUP.md's setup steps do.
 
@@ -184,11 +184,11 @@ Renovate also finds the actions in `.github/workflows/`, which are pinned to com
 
 ## 2026-12-22: `main` is protected by two rulesets, set up by hand
 
-REQ-SC-1 asks for only Alex and the Renovate app to be able to push to `main`, with force pushes blocked. In a GitHub ruleset, an actor on the bypass list skips every rule in that ruleset, so one ruleset can't do both. `main: who can push` has Restrict updates, with Alex and Renovate on its bypass list. `main: no force pushes` has Block force pushes and Restrict deletions, with no bypass list, and GitHub applies both rulesets to `main`. Since May 2026, a repository ruleset can name an individual user as a bypass actor. Where GitHub doesn't offer that, SETUP.md falls back to the Repository admin role, which only Alex has.
+REQ-SC-1 asks for only the owner and the Renovate app to be able to push to `main`, with force pushes blocked. In a GitHub ruleset, an actor on the bypass list skips every rule in that ruleset, so one ruleset can't do both. `main: who can push` has Restrict updates, with the owner and Renovate on its bypass list. `main: no force pushes` has Block force pushes and Restrict deletions, with no bypass list, and GitHub applies both rulesets to `main`. Since May 2026, a repository ruleset can name an individual user as a bypass actor. Where GitHub doesn't offer that, SETUP.md falls back to the Repository admin role, which only the owner has.
 
-Neither ruleset requires a pull request or passing checks. Alex pushes to `main` directly, as the plan intends, and Renovate's branch automerge pushes its branch to `main` once its own checks have passed, which is why it is on the bypass list. The `deploy` job waits for the checks on `main` anyway.
+Neither ruleset requires a pull request or passing checks. The owner pushes to `main` directly, as the plan intends, and Renovate's branch automerge pushes its branch to `main` once its own checks have passed, which is why it is on the bypass list. The `deploy` job waits for the checks on `main` anyway.
 
-The rulesets aren't a file in this repo. GitHub can import a ruleset from JSON, but nothing here could apply one: CI has no admin token, by design, so Alex would still set it up by hand in GitHub's UI. SETUP.md lists those steps instead, with the Actions approval setting and the checks that only `main` deploys. They haven't been applied yet.
+The rulesets aren't a file in this repo. GitHub can import a ruleset from JSON, but nothing here could apply one: CI has no admin token, by design, so the owner would still set it up by hand in GitHub's UI. SETUP.md lists those steps instead, with the Actions approval setting and the checks that only `main` deploys. They haven't been applied yet.
 
 ## 2026-12-22: how A12 searches Loki for secrets
 
@@ -213,4 +213,4 @@ The plan's "known test secret value" is read as the real secrets, checked in par
 
 ## 2026-12-22: the setup and running instructions are in SETUP.md, not the README
 
-The plan puts the Cloudflare checklist, rollback, "Replacing ntfy" and the public guard's setup in `README.md`. Alex asked for a short README that says what the project is and how it works, so they are in `docs/SETUP.md` with the rest of the instructions, and the README links to it.
+The plan puts the Cloudflare checklist, rollback, "Replacing ntfy" and the public guard's setup in `README.md`. The owner asked for a short README that says what the project is and how it works, so they are in `docs/SETUP.md` with the rest of the instructions, and the README links to it.

@@ -213,7 +213,7 @@ This is done by hand, once, after [setting up Cloudflare](#setting-up-cloudflare
     - In the Apps overview dashboard, the `App` dropdown lists every running stack, and choosing one shows its logs.
     - The Ingress and Platform dashboards show data. In Platform, the homelab CI and container job panels stay empty until those exist.
 
-14. Run the `cd-poll` Procedure. It finishes without errors, and does nothing until there is an own app.
+14. Run the `cd-poll` Procedure. It finishes without errors, and does nothing until there is a first-party app.
 
 After that, change Komodo resources in `komodo/`, not in the UI. The sync overwrites UI edits. Variables and secrets are the exception, and exist only in the Komodo UI.
 
@@ -320,9 +320,9 @@ Only `main` reaches the server. Check these once:
 - In this repo's Settings > Webhooks, there are no webhooks. Komodo's sync, stacks and Procedures have theirs turned off, so the `deploy` job is the only thing outside Komodo that can start a deploy of this repo.
 - In Settings > Environments, `production` allows only `main`, as set up in step 4 of [deploying from GitHub](#deploying-from-github).
 
-### My own app repos
+### First-party app repos
 
-A push to an own app's `main` deploys within 5 minutes, without any review here, so protect its `main` too: in the app repo, create the `main: no force pushes` ruleset as above. If anyone else, or any bot, can push to the repo, also create `main: who can push`, with yourself and anything that should push on the bypass list. GitHub's Free plan only enforces rulesets on public repos, so a private app repo needs a paid plan for this.
+A push to a first-party app's `main` deploys within 5 minutes, without any review here, so protect its `main` too: in the app repo, create the `main: no force pushes` ruleset as above. If anyone else, or any bot, can push to the repo, also create `main: who can push`, with yourself and anything that should push on the bypass list. GitHub's Free plan only enforces rulesets on public repos, so a private app repo needs a paid plan for this.
 
 ## Alerts
 
@@ -512,7 +512,7 @@ For each new app, list the secrets its compose file or jobs need, create each on
 | `KOMODO_DATABASE_PASSWORD`, `KOMODO_INIT_ADMIN_PASSWORD`, `KOMODO_WEBHOOK_SECRET`             | `/etc/komodo/env/core.env` on the server, mode 0600                                         | [Setting up Komodo](#setting-up-komodo), step 2           |
 | Komodo's `encryption.key`, `core.key` and `periphery.key`                                     | Komodo's `keys` volume, and your password manager                                           | [Setting up Komodo](#setting-up-komodo), step 4           |
 | The GitHub token for Komodo's git account                                                     | Komodo, under Settings > Providers                                                          | [Setting up Komodo](#setting-up-komodo), step 8           |
-| The GHCR token for Komodo's registry account, for private own-app images                      | Komodo, under Settings > Providers                                                          | [docs/ADDING-AN-APP.md](ADDING-AN-APP.md), section 1 |
+| The GHCR token for Komodo's registry account, for private first-party app images              | Komodo, under Settings > Providers                                                          | [docs/ADDING-AN-APP.md](ADDING-AN-APP.md), section 1 |
 | `homelab-ci`'s API key and secret, the Access service token's ID and secret, and `KOMODO_URL` | GitHub, in the `production` environment's secrets                                           | [Deploying from GitHub](#deploying-from-github), step 4   |
 | The Cloudflare API token                                                                      | Nowhere: it is typed in for each `terraform apply`                                          | [Setting up Cloudflare](#setting-up-cloudflare)           |
 | `terraform.tfvars` and `terraform.tfstate`                                                    | `terraform/cloudflare/` on your machine, gitignored, and the state in your password manager | [Setting up Cloudflare](#setting-up-cloudflare)           |
@@ -520,7 +520,7 @@ For each new app, list the secrets its compose file or jobs need, create each on
 
 ## Adding, removing and rolling back apps
 
-[docs/ADDING-AN-APP.md](ADDING-AN-APP.md) explains how to add an app, either one of my own or a third-party one, how to [roll back](ADDING-AN-APP.md#rolling-back) one of my own by setting `IMAGE_TAG`, and how to [remove](ADDING-AN-APP.md#removing-an-app) one.
+[docs/ADDING-AN-APP.md](ADDING-AN-APP.md) explains how to add an app, either a first-party or a third-party one, how to [roll back](ADDING-AN-APP.md#rolling-back) a first-party one by setting `IMAGE_TAG`, and how to [remove](ADDING-AN-APP.md#removing-an-app) one.
 
 To roll back a Renovate update, or any other change to this repo, revert its commit and push:
 
@@ -614,8 +614,8 @@ Setup:
 
 Acceptance checks:
 
-- [ ] **A1**, when the first own app is added: a push to its `main` is live within 10 minutes of CI pushing the image, and a compose-only change within 10 minutes too. See [docs/ADDING-AN-APP.md](ADDING-AN-APP.md), section 2.
-- [ ] **A2**, when the first own app is added: setting `IMAGE_TAG` to the previous `sha-` tag rolls it back. See [rolling back](ADDING-AN-APP.md#rolling-back).
+- [ ] **A1**, when a first-party app is first added: a push to its `main` is live within 10 minutes of CI pushing the image, and a compose-only change within 10 minutes too. See [docs/ADDING-AN-APP.md](ADDING-AN-APP.md), section 2.
+- [ ] **A2**, when a first-party app is first added: setting `IMAGE_TAG` to the previous `sha-` tag rolls it back. See [rolling back](ADDING-AN-APP.md#rolling-back).
 - [ ] **A3**: Renovate's nginx update merges itself between 02:00 and 06:00 and deploys, a manual edit deploys within 5 minutes, and a push that fails a check deploys nothing. See [checking updates](#checking-updates-a3-to-a6).
 - [ ] **A4**: a major update opens a pull request and deploys nothing until it is merged.
 - [ ] **A5**: reverting Renovate's commit deploys the previous version.
@@ -629,5 +629,5 @@ Acceptance checks:
 
 Later:
 
-- [ ] Protect `main` in each of my own app repos, as in [my own app repos](#my-own-app-repos).
-- [ ] With the first own app: turn on `cd-poll`'s schedule, add the GHCR registry account if its images are private, and check A1 and A2.
+- [ ] Protect `main` in each first-party app repo, as in [first-party app repos](#first-party-app-repos).
+- [ ] When a first-party app is first added: turn on `cd-poll`'s schedule, add the GHCR registry account if its images are private, and check A1 and A2.
