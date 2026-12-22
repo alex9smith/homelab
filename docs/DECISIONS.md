@@ -217,8 +217,20 @@ The plan puts the Cloudflare checklist, rollback, "Replacing ntfy" and the publi
 
 ## 2026-12-22: CI checks that files which change together agree
 
-Adding an app means editing about six files, and a forgotten one can go unnoticed: without a `config_files` entry or a place in the deploy pattern, later changes don't deploy and nothing fails. `scripts/check-config.py` compares them in the `config` job, so a mismatch stops the deploy. It passes after each commit of adding and removing an app, as ADDING-AN-APP.md describes them.
+Adding an app means editing about six files, and a forgotten one can go unnoticed: without a `config_files` entry or a place in the deploy pattern, later changes don't deploy and nothing fails. `scripts/check-config.py` compares them in the `config` job, so `homelab-deploy` doesn't run after a mismatch. It passes after each commit of adding and removing an app, as ADDING-AN-APP.md describes them.
 
 - Every app's name has to be in the reserved subdomains as soon as it has a Stack, before it has a route.
 - Files next to a job's compose file don't need `config_files`, because each run of a job pulls the whole repo. The `komodo` stack's don't either, because it is updated by hand.
 - `cd-poll` has to list every first-party app with `deploy = true`. To stop an app, ADDING-AN-APP.md now sets `deploy = false` as well as taking it out of the pattern. Komodo v2.4.0's source shows that a sync deploys any stack with `deploy = true` that isn't running, so the next push would have started it again.
+
+## 2026-12-22: CI enforces the rules for compose files
+
+`scripts/check-config.py` also checks every service in `stacks/` and `jobs/` against the rules in ADDING-AN-APP.md, because a push to `main` deploys without review. A failure stops `homelab-deploy`, but not container jobs or the nightly backups, which pull `main` at each run. It reads the files as Docker Compose resolves them, with the values from each Stack's `environment`, so a path such as `DATA_DIR` is checked as it will be on the server.
+
+- **An exact version** starts with three numbers, with an optional `v` or a leading major such as FerretDB's `17-`. `postgres` needs only two, because its releases have two. Anything else, including an image whose versions look different, is pinned by digest. A tag such as `traefik:v3.8` fails, because it moves to new patch versions.
+- **Images can't use variables,** because Renovate couldn't update them and a dummy value could hide a moving tag. `build` isn't allowed either, because nothing checks or updates the images it builds from.
+- **`extends` and `include` aren't allowed,** because the script and Renovate only read the compose files themselves. Nor are variables called `HOME`, `PATH` or `DOCKER_CONFIG`, which the docker command needs from the caller, so their real values could end up in a message.
+- **The Docker socket** can only be mounted by `periphery` and `socket-proxy`, which are named in the script. Mounting a folder that contains it, such as `/var/run`, fails for every service. So do `volumes_from` and joining another container with `container:`, which can pass the socket on. `service:` is allowed, because that service is in the same file and follows the same rules. Core stacks have no other exceptions.
+- **`restart: unless-stopped`** is required in `stacks/`, except on a service that another one waits for with `condition: service_completed_successfully`, such as a migration. That is how Compose marks a service that runs once.
+- **Host paths and `networks`** are only limited for apps. Core stacks and jobs have reasons to use others. Host paths of the `komodo` stack are only known on the server, so the check can't see them.
+- **Not checked:** first-party apps' compose files, which are in other repos, and rarer ways to reach the server, such as `devices`, `security_opt`, privileged lifecycle hooks (`post_start` and `pre_stop`), and files given through `configs` and `secrets`. External volumes aren't looked into, and nor is what a job or core stack mounts, apart from the socket. The script doesn't check that a job has only one service, or that an app has a healthcheck.

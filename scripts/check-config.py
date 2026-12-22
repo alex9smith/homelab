@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Fails if the files that have to change together, such as when adding an app, disagree.
+"""Fails if the files that have to change together, such as when adding an app, disagree, or if a compose file
+breaks the rules in docs/ADDING-AN-APP.md.
 
 Runs in CI. Run it locally with Python 3.11 or newer and Docker Compose. It only reads the repo.
-It never prints the value of a variable, only its name.
+It never prints a value from your own environment or a .env file.
 """
 import json
 import os
@@ -18,6 +19,15 @@ TERRAFORM = "terraform/cloudflare/variables.tf"
 SETUP = "docs/SETUP.md"
 PROCEDURES = "komodo/procedures.toml"
 KOMODO_ENV = ["stacks/komodo/core.env.example", "stacks/komodo/periphery.env.example"]
+
+SOCKET = "/var/run/docker.sock"
+# Mounting any of these gives a container the Docker socket. /var/run is a link to /run.
+SOCKET_PATHS = {"/", "/var", "/var/run", SOCKET, "/run", "/run/docker.sock"}
+# The only services that may mount the socket, and only the socket itself. The others use the proxy.
+SOCKET_SERVICES = {("komodo", "periphery"), ("observability", "socket-proxy")}
+
+# What the docker command needs from the caller's environment, to run and to find its Compose plugin.
+DOCKER_ENV = ["PATH", "HOME", "DOCKER_CONFIG"]
 
 failed = False
 
@@ -43,14 +53,20 @@ def strings(value):
         yield value
 
 
-def env_names(text):
-    """The names in a Komodo environment or an env file. Komodo accepts = and : as separators."""
-    return set(re.findall(r"^[ \t]*(?:-[ \t]*)?(\w+)[ \t]*[=:]", text, re.M))
+def env_values(text):
+    """The names and values in a Komodo environment or an env file. Komodo accepts = and : as separators."""
+    pairs = re.findall(r"^[ \t]*(?:-[ \t]*)?(\w+)[ \t]*[=:][ \t]*(.*?)[ \t]*(?:[ \t]#.*)?$", text, re.M)
+    return {name: value.strip("\"'") for name, value in pairs}
 
 
 def without_comments(path):
     """The text of a YAML file without its comments."""
     return re.sub(r"(?m)(^|\s)#.*$", "", Path(path).read_text(encoding="utf-8"))
+
+
+def compose_paths(config):
+    """The paths in this repo of a Stack's compose files."""
+    return [normpath(join(config.get("run_directory", ""), path)) for path in config.get("file_paths") or ["compose.yaml"]]
 
 
 def compose_variables(paths):
@@ -67,17 +83,22 @@ def compose_variables(paths):
     return used, required
 
 
-def compose_config(stack, paths, variables):
-    """The compose files as Docker Compose reads them, with dummy values like those in validate.yml."""
-    dummies = {name: "/tmp/dummy" if re.search("(ROOT|DIR|DIRECTORY|PATH|LOCATION)$", name) else "1" for name in variables}
-    command = ["docker", "compose", "--project-name", stack, "--profile", "*"]
+def compose_config(stack, paths, required, supplied):
+    """The compose files as Docker Compose reads them, with the values in the Stack's environment.
+
+    Values that aren't in this repo are replaced by dummies like those in validate.yml.
+    """
+    values = {name: value for name, value in supplied.items() if value and "[[" not in value}
+    for name in (required | {name for name, value in supplied.items() if "[[" in value}) - set(values):
+        values[name] = "/tmp/dummy" if re.search("(ROOT|DIR|DIRECTORY|PATH|LOCATION)$", name) else "1"
+    # Nothing else from the caller's environment is used. The empty env file stops Compose reading .env.
+    values |= {name: os.environ[name] for name in DOCKER_ENV if name in os.environ}
+    command = ["docker", "compose", "--project-name", stack, "--profile", "*", "--env-file", "/dev/null"]
     for path in paths:
         command += ["--file", path]
-    result = subprocess.run(
-        [*command, "config", "--format", "json"], capture_output=True, text=True, env=os.environ | dummies
-    )
+    result = subprocess.run([*command, "config", "--format", "json"], capture_output=True, text=True, env=values)
     if result.returncode:
-        # Compose's own message isn't shown, because it could quote a value from the environment or a .env file.
+        # Compose's own message isn't shown, because it could quote a value from a service's env_file.
         fail(paths[0], "docker compose can't read it. Run docker compose config on it to see why")
         return {}
     return json.loads(result.stdout)
@@ -86,6 +107,27 @@ def compose_config(stack, paths, variables):
 def networks(config, service):
     """The full names of the networks a service joins."""
     return {config["networks"][name]["name"] for name in config["services"][service].get("networks") or {}}
+
+
+def pinned(image):
+    """Whether an image has a digest or an exact version, such as 1.2.3, v1.2.3 or 17-0.107.0-ferretdb-2.7.0."""
+    image, _, digest = image.partition("@")
+    if digest:
+        return bool(re.fullmatch("sha256:[0-9a-f]{64}", digest))
+    name, _, tag = basename(image).partition(":")
+    # Postgres's exact versions have two numbers, such as 17.2. In other images, two numbers get new patch versions.
+    return bool(re.match(r"\d+\.\d+" if name == "postgres" else r"(\d+-)?v?\d+\.\d+\.\d+", tag))
+
+
+def host_path(config, mount):
+    """The path on the server that a mount gives a container, or None if it is an ordinary volume."""
+    source = mount.get("source")
+    if mount["type"] == "volume":
+        options = config.get("volumes", {}).get(source, {}).get("driver_opts") or {}
+        source = options.get("device") if "bind" in options.get("o", "") else None
+    elif mount["type"] != "bind":
+        return None
+    return source and "/" + normpath(source).lstrip("/")
 
 
 os.chdir(Path(__file__).resolve().parent.parent)
@@ -111,10 +153,12 @@ this_repo = resources["resource_sync"]["homelab"]["config"]["repo"]
 own = {name for name, stack in stacks.items() if stack["config"].get("repo") == this_repo}
 jobs = {name for name in stacks if name.startswith("job-")}
 first_party = set(stacks) - own - jobs
-apps = first_party | {name for name in own if stacks[name]["config"].get("run_directory", "").startswith("stacks/apps/")}
+apps = first_party | {
+    name for name in own if any(path.startswith("stacks/apps/") for path in compose_paths(stacks[name]["config"]))
+}
 
 # 1. Each Stack's files, config_files and variables.
-compose_files = set()
+compose_files = {}
 configs = {}
 for name in sorted(own):
     file, config = stacks[name]["file"], stacks[name]["config"]
@@ -122,13 +166,15 @@ for name in sorted(own):
     if not any(path.startswith(f"{directory}/") for path in files):
         fail(file, f"Stack {name}: its run_directory, {directory}, has no files in this repo")
         continue
-    paths = [normpath(join(directory, path)) for path in config.get("file_paths") or ["compose.yaml"]]
-    compose_files.update(paths)
+    paths = compose_paths(config)
+    compose_files[name] = paths
     missing = [path for path in paths if path not in files]
     if missing:
         fail(file, f"Stack {name}: {listed(missing)} is in file_paths, but doesn't exist")
         continue
-    config_files = {normpath(join(directory, entry["path"])) for entry in config.get("config_files", [])}
+    # Komodo accepts a plain path as well as a table.
+    entries = [entry if isinstance(entry, str) else entry["path"] for entry in config.get("config_files", [])]
+    config_files = {normpath(join(directory, entry)) for entry in entries}
     for path in sorted(config_files - files):
         fail(file, f"Stack {name}: {path} is in config_files, but doesn't exist. Remove it from config_files")
     # komodo's other files are examples, applied by hand. Jobs are never deployed: each run pulls the whole repo.
@@ -138,26 +184,109 @@ for name in sorted(own):
                 entry = path.removeprefix(f"{directory}/")
                 fail(file, f"Stack {name}: add {entry} to config_files, or changes to {path} won't be deployed")
     used, required = compose_variables(paths)
-    configs[name] = compose_config(name, paths, required)
     if name == "komodo":
-        supplied, source, place = set(), KOMODO_ENV[0], f"{' or '.join(map(basename, KOMODO_ENV))}"
+        supplied, source, place = {}, KOMODO_ENV[0], f"{' or '.join(map(basename, KOMODO_ENV))}"
         for path in KOMODO_ENV:
-            supplied |= env_names(Path(path).read_text(encoding="utf-8"))
+            supplied |= env_values(Path(path).read_text(encoding="utf-8"))
     else:
-        supplied, source, place = env_names(config.get("environment", "")), file, f"the environment of Stack {name}"
-    for variable in sorted(required - supplied):
+        supplied, source, place = env_values(config.get("environment", "")), file, f"the environment of Stack {name}"
+    # These would let Compose fill in the caller's own values, or read files that aren't checked here.
+    raw = "\n".join(Path(path).read_text(encoding="utf-8") for path in paths)
+    own_values = set(re.findall(r"\$\$|\$\{?(%s)\b" % "|".join(DOCKER_ENV), raw)) - {""}
+    other_files = set(re.findall(r"(?<![\w.-])(extends|include)[\"']?\s*:", "\n".join(map(without_comments, paths))))
+    if own_values:
+        fail(paths[0], f"Rename the variable {listed(own_values)}, because the docker command uses that name itself")
+    if other_files:
+        fail(paths[0], f"Remove {listed(other_files)}, and write the services out in full. Files it adds aren't checked")
+    if not own_values and not other_files:
+        configs[name] = compose_config(name, paths, required, supplied)
+    for variable in sorted(required - set(supplied)):
         fail(source, f"Add {variable} to {place}. {listed(paths)} needs it and gives it no default")
     # Compose reads COMPOSE_* itself, and a service with env_file can get any variable from Komodo's env file.
     if not any("env_file" in Path(path).read_text(encoding="utf-8") for path in paths):
-        for variable in sorted(supplied - used):
+        for variable in sorted(set(supplied) - used):
             if not variable.startswith("COMPOSE_"):
                 fail(source, f"Remove {variable} from {place}, or use it. {listed(paths)} doesn't")
 
-for path in sorted(files - compose_files):
+for path in sorted(files.difference(*compose_files.values())):
     if re.match(r"(stacks|jobs)/", path) and re.fullmatch(r"(docker-)?compose(\..+)?\.ya?ml", basename(path)):
         fail(path, "No Stack in komodo/ has this file in its run_directory and file_paths. Add one, or delete the file")
 
-# 2. The Procedures that deploy stacks. A first-party app with deploy = false has been stopped on purpose.
+# 2. The rules for compose files, from docs/ADDING-AN-APP.md. First-party apps' compose files are in their own repos.
+for name, config in configs.items():
+    directory, compose_file = normpath(stacks[name]["config"].get("run_directory", "")), compose_files[name][0]
+    text = "\n".join(map(without_comments, compose_files[name]))
+    variable_images = re.findall(r"(?<![\w.-])image[\"']?\s*:\s*[\"']?([^\s,\"'}]*\$[^\s\"']*)", text)
+    for image in variable_images:
+        fail(compose_file, f"Write the image {image} without variables, so that its version can be checked and updated")
+    services = config.get("services", {})
+    # Services that run once, such as a migration, and that another service waits for.
+    one_off = {
+        dependency
+        for service in services.values()
+        for dependency, options in (service.get("depends_on") or {}).items()
+        if options.get("condition") == "service_completed_successfully"
+    }
+    for service, settings in services.items():
+
+        def broken(message):
+            fail(compose_file, f"Service {service}: {message}")
+
+        if settings.get("ports"):
+            broken("remove ports. Nothing is published on the server, because Traefik reaches containers by network")
+        if settings.get("container_name"):
+            broken("remove container_name. Routes and backups use the default name")
+        for key in ("privileged", "cap_add", "use_api_socket"):
+            if settings.get(key):
+                broken(f"remove {key}. It gives the container control of the server")
+        # service:<name> is allowed, because that service is in the same file and follows the same rules.
+        for key in ("network_mode", "pid", "ipc", "uts", "userns_mode", "cgroup"):
+            if re.match("host$|container:", settings.get(key) or ""):
+                broken(f"remove {key}: {settings[key]}. It takes away the container's isolation from the server or from another stack")
+        if settings.get("volumes_from"):
+            broken("remove volumes_from, which can pass on the Docker socket. List the volumes it needs instead")
+
+        image = settings.get("image", "")
+        if settings.get("build"):
+            broken("remove build, and use an image from a registry. The images it builds from aren't checked or updated")
+        # Catches variables that aren't on the image's own line. Compose has already filled them in, so the result
+        # isn't in the file.
+        elif not variable_images and not re.search(rf"(?<=[\s\"']){re.escape(image)}(?!\$)", text):
+            broken("write its image and version in full, without variables, so that it can be checked and updated")
+        elif not pinned(image):
+            broken("pin its image to an exact version, such as name:1.2.3, or by digest, such as name:latest@sha256:...")
+
+        restart = settings.get("restart")
+        if name in jobs:
+            if restart:
+                broken("remove restart. A job runs once and exits")
+        elif service in one_off:
+            if restart in ("always", "unless-stopped"):
+                broken(f"remove restart: {restart}. Another service waits for this one to finish")
+        elif restart != "unless-stopped":
+            broken(
+                "set restart: unless-stopped, so that it comes back after a reboot. If it runs once and exits, the "
+                "service that needs it should have it in depends_on with condition: service_completed_successfully"
+            )
+
+        for mount in settings.get("volumes") or []:
+            path, target = host_path(config, mount), mount["target"]
+            if path in SOCKET_PATHS:
+                if path != SOCKET or (name, service) not in SOCKET_SERVICES:
+                    broken(f"remove the mount at {target}. It includes the Docker socket, which controls the server")
+            elif path and name in apps and not f"{path}/".startswith(f"/srv/data/{name}/"):
+                # A folder of config files in this repo is fine. An untracked one, such as ./data, is not.
+                local = path.removeprefix(f"{os.getcwd()}/")
+                if not f"{local}/".startswith(f"{directory}/") or not any(file.startswith(f"{local}/") for file in files):
+                    broken(
+                        f"change the mount at {target}. Use a named volume or a path under /srv/data/{name}/, set in "
+                        "the Stack's environment. For config files in this repo, mount their directory, not the files"
+                    )
+
+        if name in apps and networks(config, service) - {f"{name}_default"}:
+            broken(f"remove networks. Traefik finds an app by its default network, {name}_default")
+
+# 3. The Procedures that deploy stacks. A first-party app with deploy = false has been stopped on purpose.
 for procedure, expected, meaning in [
     ("homelab-deploy", own - jobs - {"komodo"}, "every Stack from this repo except komodo and job-*"),
     ("cd-poll", {name for name in first_party if stacks[name].get("deploy")}, "every first-party app with deploy = true"),
@@ -180,7 +309,7 @@ for procedure, expected, meaning in [
         if scheduled and not first_party:
             fail(PROCEDURES, "Set schedule_enabled = false in cd-poll, because there are no first-party apps")
 
-# 3. Routes. An app's own route is added after its Stack and removed before it, so an app needs no route here.
+# 4. Routes. An app's own route is added after its Stack and removed before it, so an app needs no route here.
 reserved = {name: TERRAFORM for name in apps}
 traefik = networks(configs["ingress"], "traefik") if configs.get("ingress") else set()
 containers = {
@@ -223,7 +352,7 @@ else:
         if absent:
             fail(TERRAFORM, f"Add {listed(absent)} to {place}")
 
-# 4. Komodo variables. An app's own are named <APP>_<KEY>, and aren't in the table.
+# 5. Komodo variables. An app's own are named <APP>_<KEY>, and aren't in the table.
 table = Path(SETUP).read_text(encoding="utf-8").partition("### Platform variables\n")[2].partition("\n#")[0]
 documented = set(re.findall(r"^\| `(\w+)`", table, re.M))
 prefixes = tuple(name.upper().replace("-", "_") + "_" for name in apps)
@@ -238,5 +367,5 @@ for variable, file in sorted(undocumented.items()):
     fail(file, f"Add {variable} to the platform variables table in {SETUP}, or name it <APP>_<KEY> if it belongs to an app")
 
 if not failed:
-    print("Everything agrees")
+    print("Everything agrees, and the compose files follow the rules")
 sys.exit(failed)

@@ -54,13 +54,13 @@ The hook blocks every commit until `.public-guard` exists. It reports matches by
 
 ## Checking changes locally
 
-`scripts/check-config.py` fails when files that have to change together disagree, such as a config file missing from `config_files`, an app missing from the `homelab-deploy` or `cd-poll` pattern or from the reserved subdomains, or a variable that a compose file needs and its Stack doesn't set. CI runs it on every push and pull request. To run it before you push, you need Python 3.11 or newer and Docker Compose:
+`scripts/check-config.py` fails when files that have to change together disagree, such as a config file missing from `config_files`, an app missing from the `homelab-deploy` or `cd-poll` pattern or from the reserved subdomains, or a variable that a compose file needs and its Stack doesn't set. It also fails when a compose file breaks the rules in [ADDING-AN-APP.md](ADDING-AN-APP.md), such as a published port, an image without an exact version, or a Docker socket mount. CI runs it on every push and pull request. To run it before you push, you need Python 3.11 or newer and Docker Compose:
 
 ```sh
 python3 scripts/check-config.py
 ```
 
-It only reads the repo, includes files you haven't committed yet, and never prints a variable's value.
+It only reads the repo, includes files you haven't committed yet, and never prints a value from your own environment or a `.env` file.
 
 ## Setting up Cloudflare
 
@@ -238,7 +238,7 @@ Once this is set up, every push to `main` deploys, including Renovate's. After t
 
 This means that anyone who can push to `main` controls the server.
 
-The job waits for the Procedure to finish, and fails if it fails. The logs are on the Procedure's page in Komodo. Deploys run one at a time, and a push made during a deploy waits in a queue for it to finish. The Procedure always deploys the head of `main`, so a job whose commit is no longer the head skips, and the newest commit's own job deploys it. If the newest commit fails its checks, nothing deploys, not even earlier commits that hadn't deployed yet, until the next push or a manual run. A manual run of `homelab-deploy` deploys the failing commit too, so fix it and push instead (see [docs/DECISIONS.md](DECISIONS.md)).
+The job waits for the Procedure to finish, and fails if it fails. The logs are on the Procedure's page in Komodo. Deploys run one at a time, and a push made during a deploy waits in a queue for it to finish. The Procedure always deploys the head of `main`, so a job whose commit is no longer the head skips, and the newest commit's own job deploys it. If the newest commit fails its checks, `homelab-deploy` doesn't run, so earlier commits that hadn't deployed yet wait too, until the next push or a manual run. Container jobs and the nightly backups still use the failing commit, because they pull `main` at each run. A manual run of `homelab-deploy` deploys the failing commit too, so fix it and push instead (see [docs/DECISIONS.md](DECISIONS.md)).
 
 Do this once, after [setting up Komodo](#setting-up-komodo):
 
@@ -278,7 +278,7 @@ These need Renovate to have run for a day or two. Its Dependency Dashboard issue
 
 - **A3, an automatic update.** Renovate moves nginx to a newer version, because `stacks/apps/nginx/compose.yaml` starts on an older one (see [docs/DECISIONS.md](DECISIONS.md)). Its commit lands on `main` between 02:00 and 06:00, once the version is a day old. In the Actions tab, that commit's `validate` run passed, including `deploy`, and in Komodo the `nginx` stack runs the new version.
 - **A3, a manual edit.** Change something harmless in a compose file in this repo, such as the `interval` of nginx's healthcheck, and push. Within 5 minutes the `deploy` job has passed and Komodo shows a new deploy of that stack. Then push a commit that fails a check, such as a Traefik route file with broken indentation. `validate` fails, `deploy` doesn't run, and nothing changes in Komodo. Revert both commits.
-- **A4, a major update.** Pin an image in a commit to an older major version that is still published, such as `alpine:2.7` in `jobs/hello/compose.yaml`. Within a day Renovate opens a pull request labelled `major-update` that moves it back to the current major, and doesn't merge it. While it is open, `deploy` is skipped in the `validate` runs for its branch, and Komodo shows no `homelab-deploy` run for it. Merge it, and `deploy` runs. Renovate keeps the number of parts in a tag, so the merge leaves a two-part tag, such as `alpine:3.25`: put back the exact version that was there before. A job stack isn't deployed, so nothing restarts either way, but if `job-hello` runs at 07:30 while it is pinned, it may fail and alert, because Docker may not pull an image that old.
+- **A4, a major update.** In a commit, change the image in `jobs/hello/compose.yaml` to an older major version that is still published, such as `bash:4.4.23`, which can run the same job. Within a day Renovate opens a pull request labelled `major-update` that moves it to the current major, and doesn't merge it. While it is open, `deploy` is skipped in the `validate` runs for its branch, and Komodo shows no `homelab-deploy` run for it. Merge it, and `deploy` runs. Then put back the image that was there before. A job stack isn't deployed, so nothing restarts either way.
 - **A5, rolling back.** Revert Renovate's nginx commit, as in [rolling back](#adding-removing-and-rolling-back-apps). The revert deploys, and the `nginx` stack goes back to the previous version. Renovate offers the update again on its next run, which is fine here.
 - **A6, a core update.** When Renovate updates a core image, such as Grafana's minor version, it merges by itself and the stack is redeployed, as for nginx. Komodo and FerretDB updates come as pull requests instead (see [updating Komodo](#updating-komodo)).
 

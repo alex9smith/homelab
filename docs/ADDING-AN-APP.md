@@ -15,7 +15,9 @@ The examples use an app called `my-app`. Its name becomes its Komodo stack name 
 - It can't be the name of an existing subdomain.
 - It will be visible in this public repo, even if the app's repo is private.
 
-The steps below change several files that have to agree. `scripts/check-config.py` runs in CI and names any file you missed, such as a config file that isn't in `config_files` or an app that isn't in its Procedure's pattern, and nothing deploys until it passes. To run it before you push, see [Checking changes locally](SETUP.md#checking-changes-locally).
+The steps below change several files that have to agree. `scripts/check-config.py` runs in CI and names any file you missed, such as a config file that isn't in `config_files` or an app that isn't in its Procedure's pattern. It also checks this repo's compose files against most of the rules in sections 3 and 5, such as pinned images and no published ports. `homelab-deploy` doesn't run until it passes. Container jobs and the nightly backups don't wait for it: they pull `main` at each run, so fix or revert a failing change before the next one. To run it before you push, see [Checking changes locally](SETUP.md#checking-changes-locally).
+
+It can't see first-party apps' compose files, which are in their own repos, so nothing enforces the rules in section 1, and `cd-poll` keeps deploying those apps even while the check fails.
 
 ## 1. Prepare the app's repo
 
@@ -108,11 +110,12 @@ If the repo is private, also check that the GitHub token on Komodo's git account
 ## 3. Add a third-party app
 
 1. Write `stacks/apps/my-app/compose.yaml`, starting from the app's own example. Name that source in a comment at the top. `stacks/apps/nginx/compose.yaml` is a working example.
-   - Pin every image to an exact version, such as `name:1.2.3`, never `latest` or a major version on its own. Renovate updates these tags. If an image only publishes a moving tag, pin it by digest, such as `name:latest@sha256:...`, and Renovate updates the digest.
+   - Pin every image to an exact version, such as `name:1.2.3`, never `latest` or a major version on its own, and write it in full, without variables. Renovate updates these tags. If an image only publishes a moving tag, pin it by digest, such as `name:latest@sha256:...`, and Renovate updates the digest.
    - Keep data in named volumes or under `/srv/data/my-app/`, never in a relative path such as `./data`. Take the paths from variables, such as `${DATA_DIR:?}`, so they are set in the Stack's environment.
    - Take secrets from variables too, such as `${DB_PASSWORD:?}`. Never write their values here.
-   - Don't publish ports or set `container_name` or `networks`, as for first-party apps.
-   - Give each service that keeps running `restart: unless-stopped`, so that it comes back after a reboot. Docker restarts the containers at boot, not Komodo.
+   - Don't publish ports or set `container_name` or `networks`, and don't use the Docker socket, `privileged`, `cap_add`, host namespaces such as `network_mode: host`, or other host paths, as for first-party apps.
+   - Write every service out in this file, with an image from a registry. Don't use `build`, `volumes_from`, `extends` or `include`, which bring in images or mounts that aren't checked.
+   - Give each service that keeps running `restart: unless-stopped`, so that it comes back after a reboot. Docker restarts the containers at boot, not Komodo. A service that runs once, such as a migration, doesn't need it, if the service that needs it lists it in `depends_on` with `condition: service_completed_successfully`.
    - If the app has config files here, mount their directory, not the files, and list every file under `config_files` in its Stack, as the `observability` stack does in `komodo/stacks-core.toml`. Otherwise changes to them aren't deployed.
    - Add a healthcheck if the image has a command to run one, so that Komodo can report the app as unhealthy.
    - Prefer images on Docker Hub. Renovate has no release dates for GHCR and some other registries, so it waits forever for the image to be a day old and never offers an update. If the app is only published elsewhere, add a rule to `packageRules` in `renovate.json` so that its updates come as pull requests that you merge:
@@ -194,7 +197,7 @@ Copy the `nginx-request` Action and Procedure from `komodo/apps/nginx.toml`. The
 ### Running a container
 
 1. Write `jobs/<name>/compose.yaml`, with one service that does its work and exits. `jobs/hello/compose.yaml` is the example.
-   - Pin the image to an exact version, as for apps. Renovate updates it.
+   - Pin the image to an exact version, as for apps. Renovate updates it. Images of first-party apps have no version tags, so pin those by digest, such as `ghcr.io/alex9smith/my-app:main@sha256:...`. They are on GHCR, so Renovate only offers their updates if you add the `packageRules` entry from [section 3](#3-add-a-third-party-app).
    - Don't set `restart` or publish ports.
    - Exit with an error when the work fails, which fails the Procedure.
    - Alloy can miss a container that exits within about 5 seconds, so a job that is quicker than that loses its logs. Add a `sleep 10` if the logs matter.

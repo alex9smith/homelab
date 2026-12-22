@@ -13,6 +13,9 @@ docs/build_progress.md
 # Written by Komodo into its clone of this repo before each backup run (komodo/procedures.toml).
 .backup.env
 
+# Local values for Docker Compose
+.env
+
 # Terraform. State and plan files contain secrets. Commit .terraform.lock.hcl.
 .terraform/
 *.tfstate
