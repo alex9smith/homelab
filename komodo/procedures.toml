@@ -33,6 +33,51 @@ executions = [
 [[procedure.config.stage]]
 name = "Redeploy changed homelab stacks"
 executions = [
-  # Every stack whose compose file is in this repo, except komodo, which Komodo can't redeploy (see docs/DECISIONS.md).
+  # Every stack whose compose file is in this repo, except komodo, which Komodo can't redeploy, and job-* stacks,
+  # which only run from their Procedures (see docs/DECISIONS.md).
   { execution.type = "BatchDeployStackIfChanged", execution.params.pattern = "ingress, observability, nginx" },
+]
+
+# Host-wide jobs, which belong to no app, go below. An app's own jobs go in komodo/apps/<app>.toml.
+# See "5. Add a job" in docs/ADDING-AN-APP.md.
+
+# Example container job: runs jobs/hello/compose.yaml every morning and exits.
+# It is never deployed, and it stays out of the homelab-deploy pattern. Each run pulls the repo first, so a change
+# to its compose file takes effect at the next run (see docs/DECISIONS.md).
+[[stack]]
+name = "job-hello"
+deploy = false
+tags = ["job"]
+[stack.config]
+server = "home"
+git_provider = "github.com"
+git_account = "alex9smith"
+repo = "alex9smith/homelab"
+branch = "main"
+run_directory = "jobs/hello"
+file_paths = ["compose.yaml"]
+webhook_enabled = false
+# Its state goes from down to running and back on every run. Failures alert through the Procedure instead.
+send_alerts = false
+# JOBS_FORCE_FAIL is only created in Komodo to test the failure alert. Without it, the value stays as written.
+environment = """
+JOBS_FORCE_FAIL = [[JOBS_FORCE_FAIL]]
+"""
+
+[[procedure]]
+name = "job-hello"
+[procedure.config]
+schedule_enabled = true
+schedule_format = "Cron"
+# 07:30 every day, after the nightly backups and Renovate's 02:00 to 06:00 automerge window.
+schedule = "0 30 7 * * *"
+schedule_timezone = "Europe/London"
+schedule_alert = false
+failure_alert = true
+webhook_enabled = false
+[[procedure.config.stage]]
+name = "Run"
+executions = [
+  # Fails, and so alerts, when the container exits with an error.
+  { execution.type = "RunStackService", execution.params.stack = "job-hello", execution.params.service = "hello", execution.params.no_tty = true },
 ]

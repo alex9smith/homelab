@@ -13,3 +13,75 @@ branch = "main"
 run_directory = "stacks/apps/nginx"
 file_paths = ["compose.yaml"]
 webhook_enabled = false
+
+# Example HTTP job: requests nginx's page through Traefik every hour from 07:20 to 23:20.
+# Komodo Core isn't on nginx's network, so the Action calls Traefik on the ingress network with nginx's hostname,
+# which also keeps Cloudflare Access out of the way. Run by the Procedure below, which alerts when it fails.
+[[action]]
+name = "nginx-request"
+[action.config]
+# The Procedure alerts instead, so a failure doesn't alert twice.
+failure_alert = false
+schedule_alert = false
+webhook_enabled = false
+arguments_format = "key_value"
+# Komodo fills in the variables here at each run. JOBS_FORCE_FAIL is only created to test the failure alert.
+arguments = """
+HOST = nginx.[[DOMAIN]]
+FORCE_FAIL = [[JOBS_FORCE_FAIL]]
+"""
+# Komodo replaces anything between double square brackets in this script, so keep variables in the arguments above.
+file_contents = """
+if (ARGS.FORCE_FAIL === "true") {
+  throw new Error("Failed on purpose, because the JOBS_FORCE_FAIL variable is true");
+}
+const host = String(ARGS.HOST);
+if (!/^[A-Za-z0-9.-]+$/.test(host)) {
+  throw new Error("The HOST argument isn't a hostname. Check that the DOMAIN variable exists in Komodo.");
+}
+
+// Deno drops a Host header unless the client allows it.
+const client = Deno.createHttpClient({ allowHost: true });
+const attempts = 3;
+let problem = "";
+// Retries ride out a deploy restarting Traefik or nginx. Komodo doesn't retry Procedures.
+for (let attempt = 1; attempt <= attempts; attempt++) {
+  if (attempt > 1) await new Promise((resolve) => setTimeout(resolve, 15_000 * (attempt - 1)));
+  try {
+    const res = await fetch("http://traefik/", {
+      headers: { Host: host },
+      client,
+      signal: AbortSignal.timeout(15_000),
+    });
+    await res.body?.cancel();
+    problem = res.ok ? "" : `HTTP ${res.status}`;
+    if (res.ok) {
+      console.log(`nginx answered with HTTP ${res.status}`);
+      break;
+    }
+  } catch (error) {
+    problem = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
+  }
+  console.log(`Attempt ${attempt} of ${attempts} failed: ${problem}`);
+}
+client.close();
+if (problem) throw new Error(`nginx didn't answer: ${problem}`);
+"""
+
+[[procedure]]
+name = "nginx-request"
+[procedure.config]
+schedule_enabled = true
+schedule_format = "Cron"
+# Every hour at 20 past, from 07:20 to 23:20. Nights are left out for the nightly backups and Renovate's
+# 02:00 to 06:00 automerge window, whose updates can restart Traefik and nginx.
+schedule = "0 20 7-23 * * *"
+schedule_timezone = "Europe/London"
+schedule_alert = false
+failure_alert = true
+webhook_enabled = false
+[[procedure.config.stage]]
+name = "Request"
+executions = [
+  { execution.type = "RunAction", execution.params.action = "nginx-request" },
+]

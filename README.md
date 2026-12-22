@@ -153,7 +153,7 @@ This is done by hand, once, after [setting up Cloudflare](#setting-up-cloudflare
     - Account `alex9smith`, repo `alex9smith/homelab`, branch `main`, resource path `komodo`.
     - Turn on Delete Unmatched Resources. Leave Managed, Sync Variables and Sync User Groups off, because this repo is public.
     - Don't add its webhook to GitHub.
-11. Execute the sync. It adds the `komodo` stack, deploys the `ingress`, `observability` and `nginx` stacks, and deletes the unused default builder. `ingress` fails on this first sync, because it joins the networks of the apps in `komodo/apps/`, such as `nginx`, and those don't exist until the apps are running. Run the sync again once the apps are running, and `ingress` deploys.
+11. Execute the sync. It adds the `komodo` stack and the [scheduled jobs](#scheduled-jobs), deploys the `ingress`, `observability` and `nginx` stacks, and deletes the unused default builder. `ingress` fails on this first sync, because it joins the networks of the apps in `komodo/apps/`, such as `nginx`, and those don't exist until the apps are running. Run the sync again once the apps are running, and `ingress` deploys.
 12. Check ingress:
     - `https://whoami.<domain>` and `https://komodo.<domain>` load after an Access login. From now on, use that Komodo URL instead of the SSH tunnel.
     - `https://nginx.<domain>` shows nginx's welcome page after an Access login.
@@ -227,6 +227,30 @@ Renovate merges minor, patch and digest updates, and every cloudflared update, b
 - The Terraform provider, because CI doesn't run Terraform. Pull the merged change, then run `terraform init -upgrade` and `terraform apply` in `terraform/cloudflare/`. Commit `.terraform.lock.hcl` if it changed.
 
 When the API key or the Access service token expires, the `deploy` job fails until you replace its secret.
+
+## Scheduled jobs
+
+Jobs are Komodo Procedures with a schedule, in Europe/London time. A Procedure that fails sends an alert. There are two examples:
+
+| Procedure       | Defined in               | Runs                           | What it does                                                                                              |
+| --------------- | ------------------------ | ------------------------------ | --------------------------------------------------------------------------------------------------------- |
+| `nginx-request` | `komodo/apps/nginx.toml` | Every hour from 07:20 to 23:20 | Runs the `nginx-request` Action, which requests nginx's page through Traefik and fails if it doesn't load |
+| `job-hello`     | `komodo/procedures.toml` | 07:30 every day                | Runs `jobs/hello/compose.yaml` once in the `job-hello` stack, which prints a line and exits               |
+
+The HTTP job gets nginx's hostname from the `DOMAIN` variable created in [setting up Komodo](#setting-up-komodo), so neither job needs a new variable. Neither runs between 01:00 and 07:00, when the nightly backups and Renovate's automerge window run, and updates can restart stacks. The HTTP job tries 3 times, waiting 15 and then 30 seconds between tries, so a short restart doesn't alert.
+
+To check them, open each Procedure in Komodo after its scheduled time. Its last run finished without errors, and `job-hello`'s run shows the container's output. That output is also in the Platform dashboard in Grafana, under the container job panels. `job-hello` shows as down between runs, which is expected: it is never deployed, and it doesn't send stack alerts.
+
+### Testing the failure alert
+
+One variable makes both jobs fail, without changing this repo. Each job reads it at every run, and does its work as normal while it doesn't exist.
+
+1. In Komodo, under Settings > Variables, create `JOBS_FORCE_FAIL` with the value `true`. It doesn't need to be secret.
+2. Run the `nginx-request` and `job-hello` Procedures from their pages. Both fail, and their logs say they failed on purpose.
+3. Check that an alert arrived for each, saying the Procedure failed. Komodo sends these through its ntfy alerter, so until that alerter exists, check only that each run failed.
+4. Delete `JOBS_FORCE_FAIL`, or set it to `false`, and run both Procedures again. Both finish without errors.
+
+While the variable is `true`, every scheduled run fails and alerts too.
 
 ## Adding and rolling back apps
 

@@ -5,6 +5,8 @@ There are two kinds of app:
 - **My own apps**, which have their own repo. The app's CI builds an image, and Komodo checks every 5 minutes for new images and compose file changes on `main` and deploys them. The app repo needs no deploy step, webhook or Komodo key. Follow sections 1, 2 and 4.
 - **Third-party apps**, whose compose file I write in this repo. Renovate updates their image versions, and each push to `main` deploys them. Follow sections 3 and 4.
 
+Section 5 adds scheduled jobs to either kind.
+
 Either way, an app is added in two commits: first the app, then its route. The `ingress` stack can't deploy until the app's network exists, and one deploy starts every changed stack at the same time.
 
 The examples use an app called `my-app`. Its name becomes its Komodo stack name and its subdomain:
@@ -164,6 +166,34 @@ Do this after the app is running. The `ingress` stack can't deploy until the app
    ```
 
 4. Commit and push. `homelab-deploy` redeploys `ingress`, and every app is unreachable for a few seconds while it restarts. The app is then live at `my-app.<domain>` behind the Access login, with no change in Cloudflare.
+
+## 5. Add a job
+
+A job is a Komodo Procedure with a schedule, which alerts when it fails. An app's jobs go in `komodo/apps/my-app.toml`, and jobs that belong to no app in `komodo/procedures.toml`. There are two kinds, with a working example of each.
+
+- Give each Procedure `schedule_format = "Cron"`, a 6-field schedule with seconds first, `schedule_timezone = "Europe/London"`, `schedule_alert = false` and `failure_alert = true`.
+- Avoid 01:00 to 07:00, when the nightly backups and Renovate's automerge window run, and updates can restart stacks.
+- Komodo doesn't retry a failed Procedure. If a job should try again, do it inside the job.
+
+### Calling the app's API
+
+Copy the `nginx-request` Action and Procedure from `komodo/apps/nginx.toml`. The Action runs in Komodo Core, which isn't on the app's network, so it calls Traefik at `http://traefik/` with the app's hostname in the `Host` header. That reaches the app without Cloudflare Access.
+
+- Pass the hostname and any secrets in the Action's `arguments`, such as `TOKEN = [[MY_APP_API_TOKEN]]`, and read them in the script as `ARGS.TOKEN`. Komodo replaces anything between double square brackets in the script too, so keep the script itself free of them.
+- Keep `failure_alert = false` on the Action, so that a failure alerts once, from the Procedure.
+- Create any secret in Komodo, as in section 2. Komodo hides secrets in the Action's output.
+
+### Running a container
+
+1. Write `jobs/<name>/compose.yaml`, with one service that does its work and exits. `jobs/hello/compose.yaml` is the example.
+   - Pin the image to an exact version, as for apps. Renovate updates it.
+   - Don't set `restart` or publish ports.
+   - Exit with an error when the work fails, which fails the Procedure.
+   - Alloy can miss a container that exits within about 5 seconds, so a job that is quicker than that loses its logs. Add a `sleep 10` if the logs matter.
+   - If it needs the app's database, list `my-app_default` under `networks` as `external: true`, and reach the database by its container name.
+2. Copy the `job-hello` Stack and Procedure from `komodo/procedures.toml`, and change the names, `run_directory` and `service`. Keep the stack name starting with `job-`, which the Grafana dashboard and the silence alert expect, and keep `deploy = false` and `send_alerts = false`.
+
+Don't add a job stack to the `homelab-deploy` pattern. That would start it on every deploy. Each run pulls the repo first, so changes to the compose file take effect at the next run.
 
 ## Changing the app
 

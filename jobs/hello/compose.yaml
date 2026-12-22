@@ -1,0 +1,22 @@
+# Example container job. The job-hello Procedure in komodo/procedures.toml runs this service on a schedule with
+# `docker compose run --rm`, and the container is removed when it exits. The Stack is never deployed.
+services:
+  hello:
+    image: alpine:3.25.1
+    environment:
+      # From the Stack's environment. Set the JOBS_FORCE_FAIL variable in Komodo to true to test the failure alert.
+      JOBS_FORCE_FAIL: ${JOBS_FORCE_FAIL:-}
+    # $$ is a literal $ for the shell. A single $ would be replaced by Compose.
+    command:
+      - sh
+      - -c
+      - |
+        echo "job-hello started at $$(date -Iseconds)"
+        echo "Free space on the job's root filesystem: $$(df -h / | awk 'NR == 2 { print $$4 }')"
+        # Alloy looks for new containers every 5 seconds and misses one that has already gone, so stay a while.
+        sleep 10
+        if [ "$$JOBS_FORCE_FAIL" = true ]; then
+          echo "job-hello failed on purpose, because the JOBS_FORCE_FAIL variable is true" >&2
+          exit 1
+        fi
+        echo "job-hello finished"
