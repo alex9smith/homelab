@@ -4,9 +4,34 @@ The IaC and config for my home server: one Linux machine running each app as a s
 
 This repo is public. Secrets, the domain, email addresses, subdomains and other identifying values are never committed. Config refers to them as variables.
 
-## Where things live
+## How it works
 
-The platform is being built in stages, so some of these don't exist yet.
+- **Komodo** runs every stack on the server, and its config is the TOML in `komodo/`. A Resource Sync applies those files, and deletes anything in Komodo that isn't in them. It also runs the scheduled jobs and the nightly backups, and sends alerts.
+- **This repo deploys itself.** Every push to `main`, by me or by Renovate, runs the checks in `.github/workflows/validate.yml`. Once they pass, a `deploy` job asks Komodo to run the `homelab-deploy` Procedure, which runs the sync and redeploys whichever stacks changed. Pull requests never deploy.
+- **Renovate** keeps image versions current by committing to `main`. Minor and patch updates merge themselves between 02:00 and 06:00, once they're a day old. Major updates come as pull requests for me to merge.
+- **My own apps** keep their compose file in their own repo, and their CI pushes images to GHCR. Komodo's `cd-poll` Procedure deploys new images and compose changes every 5 minutes, once its schedule is turned on with the first own app, so app repos have no deploy step.
+- **Ingress:** one Cloudflare Tunnel sends every subdomain to Traefik, which routes by hostname. Cloudflare Access puts a login in front of everything. No ports are open on the router or the server.
+- **Logs:** Grafana Alloy sends every container's logs to Loki, which keeps them for 30 days. Grafana has the dashboards and log alerts.
+- **Alerts** from Komodo and Grafana go to an ntfy topic.
+
+The stacks:
+
+| Stack           | Services                            | Deployed by                             |
+| --------------- | ----------------------------------- | --------------------------------------- |
+| `komodo`        | core, periphery, ferretdb, postgres | By hand, with `docker compose`          |
+| `ingress`       | cloudflared, traefik, whoami        | `homelab-deploy`                        |
+| `observability` | socket-proxy, alloy, loki, grafana  | `homelab-deploy`                        |
+| `nginx`         | web, an example third-party app     | `homelab-deploy`                        |
+| `job-hello`     | hello, an example container job     | Never: its Procedure runs it once a day |
+| An own app      | As in its repo                      | `cd-poll`                               |
+
+## Documents
+
+- [docs/ADDING-AN-APP.md](docs/ADDING-AN-APP.md): adding, changing, rolling back and removing an app, its jobs, backups and secrets.
+- [docs/RESTORE.md](docs/RESTORE.md): restoring each kind of backup, and Komodo itself.
+- [docs/DECISIONS.md](docs/DECISIONS.md): where the build differs from the original plan, and why.
+
+## Where things live
 
 | Path                             | Contents                                             |
 | -------------------------------- | ---------------------------------------------------- |
@@ -18,6 +43,27 @@ The platform is being built in stages, so some of these don't exist yet.
 | `scripts/`                       | Backup scripts and the public guard                  |
 | `docs/`                          | Guides and decisions                                 |
 | `.github/workflows/validate.yml` | Checks run on every push and pull request            |
+
+On the server, app data lives in `/srv/data/<app>/` or in named Docker volumes, backups in `/srv/backups/`, Komodo's env files in `/etc/komodo/env/`, and Komodo's clones of repos under `/etc/komodo/`.
+
+## Setting up from scratch
+
+The server needs Linux with Docker Engine and the Docker Compose plugin, version 2.24 or newer (`docker compose version`). Docker must start at boot: `systemctl is-enabled docker` prints `enabled`.
+
+Do these in order. Each step links to its section below, and the [handover checklist](#handover-checklist) lists the checks that go with them.
+
+1. On your own machine, clone this repo and set up the [public guard](#public-guard), before you commit anything.
+2. [Set up Cloudflare](#setting-up-cloudflare) with Terraform, from your own machine.
+3. Make the ntfy topic, add it to `.public-guard` and subscribe to it on your phone: steps 1, 2 and 4 of [setting up alerts](#setting-up-alerts). Komodo needs the topic in step 9 of setting up Komodo.
+4. On the server, [set up Komodo](#setting-up-komodo). Its first sync deploys `ingress`, `observability` and `nginx`, and adds the jobs, backups and alerter.
+5. [Set up deploying from GitHub](#deploying-from-github), including the Renovate app.
+6. [Protect the repo](#protecting-the-repo) with GitHub's rulesets and Actions settings.
+7. Finish [setting up alerts](#setting-up-alerts), from step 5.
+8. [Set up backups](#setting-up-backups), and test a restore.
+9. Check the [scheduled jobs](#scheduled-jobs) after their first runs, and test their failure alert.
+10. Work through the [handover checklist](#handover-checklist), including the acceptance checks.
+
+After that, changes are made in this repo and pushed, apps are added with [docs/ADDING-AN-APP.md](docs/ADDING-AN-APP.md), and the only regular manual work is merging Renovate's pull requests and [updating Komodo](#updating-komodo).
 
 ## Setting up Cloudflare
 
@@ -139,7 +185,7 @@ This is done by hand, once, after [setting up Cloudflare](#setting-up-cloudflare
 6. Log in with the admin username and password, and turn on TOTP on your profile page. Passkeys only work on Komodo's real URL, so they have to wait for ingress.
 7. On the Servers page, check that `home` is connected. It registers itself on the first start.
 8. In Settings > Providers, add a git account for `github.com` with username `alex9smith` and a fine-grained GitHub token. Give the token read-only Contents access to this repo and any private app repos.
-9. In Settings > Variables, create these variables. The first sync deploys the stacks that need them.
+9. In Settings > Variables, create these variables. The first sync deploys the stacks that need them. [Secrets and variables](#secrets-and-variables) lists every variable and where it is used.
 
    | Variable                 | Secret | Value                                                                                                     |
    | ------------------------ | ------ | --------------------------------------------------------------------------------------------------------- |
@@ -227,7 +273,70 @@ Renovate merges minor, patch and digest updates, and every cloudflared update, b
 - Komodo and FerretDB, which you apply as in [Updating Komodo](#updating-komodo).
 - The Terraform provider, because CI doesn't run Terraform. Pull the merged change, then run `terraform init -upgrade` and `terraform apply` in `terraform/cloudflare/`. Commit `.terraform.lock.hcl` if it changed.
 
-When the API key or the Access service token expires, the `deploy` job fails until you replace its secret.
+When the API key or the Access service token expires, the `deploy` job fails until you replace its secret. Both last a year, so set a reminder to renew them: the service token as in [setting up Cloudflare](#setting-up-cloudflare), and the key by creating a new one on `homelab-ci` and replacing `KOMODO_API_KEY` and `KOMODO_API_SECRET`.
+
+### Checking updates (A3 to A6)
+
+These need Renovate to have run for a day or two. Its Dependency Dashboard issue lists what it has found and when it will act.
+
+- **A3, an automatic update.** Renovate moves nginx to a newer version, because `stacks/apps/nginx/compose.yaml` starts on an older one (see [docs/DECISIONS.md](docs/DECISIONS.md)). Its commit lands on `main` between 02:00 and 06:00, once the version is a day old. In the Actions tab, that commit's `validate` run passed, including `deploy`, and in Komodo the `nginx` stack runs the new version.
+- **A3, a manual edit.** Change something harmless in a compose file in this repo, such as the `interval` of nginx's healthcheck, and push. Within 5 minutes the `deploy` job has passed and Komodo shows a new deploy of that stack. Then push a commit that fails a check, such as a Traefik route file with broken indentation. `validate` fails, `deploy` doesn't run, and nothing changes in Komodo. Revert both commits.
+- **A4, a major update.** Pin an image in a commit to an older major version that is still published, such as `alpine:2.7` in `jobs/hello/compose.yaml`. Within a day Renovate opens a pull request labelled `major-update` that moves it back to the current major, and doesn't merge it. While it is open, `deploy` is skipped in the `validate` runs for its branch, and Komodo shows no `homelab-deploy` run for it. Merge it, and `deploy` runs. Renovate keeps the number of parts in a tag, so the merge leaves a two-part tag, such as `alpine:3.25`: put back the exact version that was there before. A job stack isn't deployed, so nothing restarts either way, but if `job-hello` runs at 07:30 while it is pinned, it may fail and alert, because Docker may not pull an image that old.
+- **A5, rolling back.** Revert Renovate's nginx commit, as in [rolling back](#adding-removing-and-rolling-back-apps). The revert deploys, and the `nginx` stack goes back to the previous version. Renovate offers the update again on its next run, which is fine here.
+- **A6, a core update.** When Renovate updates a core image, such as Grafana's minor version, it merges by itself and the stack is redeployed, as for nginx. Komodo and FerretDB updates come as pull requests instead (see [updating Komodo](#updating-komodo)).
+
+## Protecting the repo
+
+Anyone who can push to `main` controls the server, because every push deploys. Do this once, after the Renovate app is installed in step 6 of [deploying from GitHub](#deploying-from-github), because GitHub only offers an app for a bypass list once it is installed.
+
+### The `main` rulesets
+
+`main` gets two rulesets. The first lets only you and Renovate push to it. An actor on a ruleset's bypass list skips every rule in that ruleset, so force pushes and deleting `main` are blocked in a second ruleset that has no bypass list, which applies to you and Renovate too. GitHub applies every ruleset that targets a branch.
+
+Neither ruleset requires pull requests or passing checks. You push to `main` directly, Renovate merges its own branches by pushing them to `main` once their checks have passed, and the `deploy` job runs only after the checks pass on `main`. The `deploy` job, Komodo's sync and its Repo only read the repo, so the rulesets don't affect them.
+
+1. On GitHub, open this repo's Settings. In the sidebar, under Code, planning, and automation, open Rules > Rulesets.
+2. Choose New ruleset > New branch ruleset, and fill it in:
+   - Ruleset name: `main: who can push`.
+   - Enforcement status: Active.
+   - Bypass list: choose Add bypass, and select your own GitHub user and the `Renovate` app, then Add Selected. If GitHub doesn't offer your user, choose the Repository admin role instead, which only you have while nobody else is an admin of this repo. Leave both on Always allow.
+   - Target branches: choose Add target > Include default branch.
+   - Rules: turn on Restrict updates, and leave Restrict deletions and Block force pushes on. Leave every other rule off.
+3. Choose Create.
+4. Choose New ruleset > New branch ruleset again:
+   - Ruleset name: `main: no force pushes`.
+   - Enforcement status: Active.
+   - Bypass list: leave it empty.
+   - Target branches: Add target > Include default branch.
+   - Rules: Restrict deletions and Block force pushes only.
+5. Choose Create.
+
+To check them:
+
+- Your next push to `main` works. Git may print that it bypassed a rule, which is the first ruleset letting you through. Merging a pull request works too, though GitHub may ask you to confirm that you are bypassing the rules.
+- Renovate's next automatic update lands on `main` as a commit by `renovate[bot]`. If an update that should merge itself stays on its branch, or Renovate opens a pull request for it saying it couldn't push, check that the `Renovate` app is on the first ruleset's bypass list.
+- Rules > Insights in the repo's settings lists each push to `main` and the rulesets it was checked against.
+
+Don't test the force push block by force pushing `main`. If it isn't working, that push deploys the older commit.
+
+### Pull requests from other people
+
+Pull requests run the checks but never deploy. GitHub doesn't give secrets to pull requests from forks, the `deploy` job only runs on `main`, and the `production` environment only allows `main`. To also stop a stranger's pull request from running anything in Actions until you have read it:
+
+1. In this repo's Settings, open Actions > General.
+2. Under Approval for running fork pull request workflows from contributors, choose Require approval for all external contributors, and save.
+
+### What deploys
+
+Only `main` reaches the server. Check these once:
+
+- In Komodo, the `homelab` sync on the Syncs page uses branch `main`. It is set in `komodo/sync.toml`, as is every Stack's and Repo's branch in `komodo/`.
+- In this repo's Settings > Webhooks, there are no webhooks. Komodo's sync, stacks and Procedures have theirs turned off, so the `deploy` job is the only thing outside Komodo that can start a deploy of this repo.
+- In Settings > Environments, `production` allows only `main`, as set up in step 4 of [deploying from GitHub](#deploying-from-github).
+
+### My own app repos
+
+A push to an own app's `main` deploys within 5 minutes, without any review here, so protect its `main` too: in the app repo, create the `main: no force pushes` ruleset as above. If anyone else, or any bot, can push to the repo, also create `main: who can push`, with yourself and anything that should push on the bypass list. GitHub's Free plan only enforces rulesets on public repos, so a private app repo needs a paid plan for this.
 
 ## Scheduled jobs
 
@@ -321,14 +430,14 @@ The topic is the only thing that keeps the alerts private: anyone who knows it c
    openssl rand -hex 24
    ```
 
-   A topic you choose yourself must be 1 to 64 characters from `A-Z`, `a-z`, `0-9`, `_` and `-` only. ntfy refuses any other name, and `{{` would also break Grafana's templating of the URL.
+   A topic you choose yourself must be 1 to 64 characters from `A-Z`, `a-z`, `0-9`, `_` and `-` only. Those are the characters ntfy accepts, and they also keep out `{{`, which would break Grafana's templating of the URL.
 
 2. Add it to `.public-guard` in your clone, so the [public guard](#public-guard) stops it from being committed.
 3. In Komodo, under Settings > Variables, create `NTFY_TOPIC` with the topic as its value, and turn on Secret.
 4. In the ntfy app on your phone, subscribe to the topic on the `ntfy.sh` server.
 5. Check that the push that added alerts has deployed: the Alerters page in Komodo lists `ntfy`. If it doesn't, run `homelab-deploy`.
 6. Deploy the `observability` stack from its page in Komodo. Grafana reads the topic only when it starts, so do this whenever `NTFY_TOPIC` changes. Komodo's alerter reads it each time it sends.
-7. On the server, run `git pull` in the clone, then the command from step 3 of [setting up Komodo](#setting-up-komodo). This restarts Komodo with the data and backup disks in its disk checks.
+7. On the server, run `git pull` in the clone, then the command from step 3 of [setting up Komodo](#setting-up-komodo). This restarts Komodo with the data and backup disks in its disk checks. On a server set up after alerts were added to this repo, Komodo already has them, and the command changes nothing.
 8. In Komodo, open Alerters > `ntfy` and run Test Alerter. A notification arrives.
 9. In Grafana, open Alerting > Contact points. `ntfy` is listed, with a webhook integration. It is provisioned from the file, so it can't be changed in Grafana. The [Grafana test below](#testing-alerts) sends a real alert through it.
 10. Grafana no longer downloads plugins when it starts, and uses the versions in its image. Before this, it may have downloaded newer ones into its data volume, which would stay in use. This stops Grafana, lists them and removes them, then starts it again. Komodo sends an alert when Grafana stops, and another when it starts:
@@ -339,7 +448,7 @@ The topic is the only thing that keeps the alerts private: anyone who knows it c
     sudo docker start observability-grafana-1
     ```
 
-    Then check that the dashboards still show logs, which shows that the Loki datasource in the image works.
+    Then check that the dashboards still show logs, which shows that the Loki datasource in the image works. On a server set up after this was added, the list is empty and you can skip the commands, but not this check.
 
 ### Testing alerts
 
@@ -351,7 +460,7 @@ The jobs and backups each have a test of their failure alert, which now also che
 **A stopped app (A9, Komodo).** On the server, stop nginx's container without telling Komodo:
 
 ```sh
-sudo docker stop nginx-nginx-1
+sudo docker stop nginx-web-1
 ```
 
 Within a minute, a notification says the `nginx` stack's state changed. Start it again with Deploy on the stack's page in Komodo.
@@ -379,9 +488,53 @@ The ntfy server's URL is written in exactly two places, which also fill in the t
 
 The topic itself is the `NTFY_TOPIC` secret variable in Komodo. The observability Stack passes it to Grafana as an environment variable, in `komodo/stacks-core.toml` and `stacks/observability/compose.yaml`. A new service's secret, such as a webhook URL or token, can replace it the same way. If the new contact point has another name, change `receiver` in the policy in `notifications.yaml` too, and add the old one's `uid`, `ntfy`, to a `deleteContactPoints` list there, or Grafana keeps it.
 
-## Adding and rolling back apps
+## Secrets and variables
 
-[docs/ADDING-AN-APP.md](docs/ADDING-AN-APP.md) explains how to add an app, either one of my own or a third-party one, and how to [roll back](docs/ADDING-AN-APP.md#rolling-back) one of my own by setting `IMAGE_TAG`.
+No secret is ever in this repo. Komodo's variables are created in its UI, under Settings > Variables, and the sync never reads or writes them. The TOML in `komodo/` only names them, as `[[NAME]]`, and Komodo fills in the value when it deploys a stack or runs an Action, Repo or alerter. A variable that doesn't exist is left as written, so a missing one shows up as a literal `[[NAME]]`.
+
+Turn on Secret for every variable except those marked No below. Komodo hides secret values in its logs and from other users, including `homelab-ci`, whose key is in GitHub. Never type a value into a Stack's environment in the UI: the next sync removes it, and it could be shown in plain text.
+
+### Platform variables
+
+These exist on every install. The last two exist only while you test an alert.
+
+| Variable                 | Secret | Value                                                                             | Used in                                                                                              |
+| ------------------------ | ------ | --------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| `DOMAIN`                 | No     | The domain, without a subdomain                                                   | `komodo/stacks-core.toml` (Traefik's routes, Grafana's URL), `komodo/apps/nginx.toml` (the HTTP job) |
+| `TUNNEL_TOKEN`           | Yes    | `terraform output -raw tunnel_token`                                              | `komodo/stacks-core.toml`, for cloudflared in the `ingress` stack                                    |
+| `GRAFANA_ADMIN_PASSWORD` | Yes    | Generated. Only used on Grafana's first start                                     | `komodo/stacks-core.toml`, for Grafana in the `observability` stack                                  |
+| `NTFY_TOPIC`             | Yes    | The ntfy topic, from [setting up alerts](#setting-up-alerts)                      | `komodo/alerters.toml` (Komodo's alerter), `komodo/stacks-core.toml` (Grafana's contact point)       |
+| `JOBS_FORCE_FAIL`        | No     | `true` to [test the jobs' alert](#testing-the-failure-alert)                      | `komodo/procedures.toml` (`job-hello`), `komodo/apps/nginx.toml` (`nginx-request`)                   |
+| `BACKUP_FORCE_FAIL`      | No     | `true` or `empty` to [test the backups' alert](#testing-the-backup-failure-alert) | `komodo/procedures.toml` (the `homelab-scripts` Repo)                                                |
+
+### Each app's variables
+
+An app's secrets are named `<APP>_<KEY>`: the app's name in upper case, with `-` as `_`, then what the value is. They are referenced only in the app's own `komodo/apps/<app>.toml`, never in a compose file, which takes them from the environment instead. For an app called `my-app`:
+
+| Variable             | Referenced in `komodo/apps/my-app.toml`                           | Reaches the app as                     |
+| -------------------- | ----------------------------------------------------------------- | -------------------------------------- |
+| `MY_APP_DB_PASSWORD` | The Stack's `environment`: `DB_PASSWORD = [[MY_APP_DB_PASSWORD]]` | `${DB_PASSWORD:?}` in its compose file |
+| `MY_APP_SECRET_KEY`  | The Stack's `environment`: `SECRET_KEY = [[MY_APP_SECRET_KEY]]`   | `${SECRET_KEY:?}` in its compose file  |
+| `MY_APP_API_TOKEN`   | An HTTP job's Action `arguments`: `TOKEN = [[MY_APP_API_TOKEN]]`  | `ARGS.TOKEN` in the Action's script    |
+
+For each new app, list the secrets its compose file or jobs need, create each one in Komodo before the push that adds the app, and fill in its value. [docs/ADDING-AN-APP.md](docs/ADDING-AN-APP.md) says where in each section, and how to remove them with the app.
+
+### Secrets that aren't Komodo variables
+
+| Secret                                                                                        | Where it lives                                                                              | Set in                                                    |
+| --------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- | --------------------------------------------------------- |
+| `KOMODO_DATABASE_PASSWORD`, `KOMODO_INIT_ADMIN_PASSWORD`, `KOMODO_WEBHOOK_SECRET`             | `/etc/komodo/env/core.env` on the server, mode 0600                                         | [Setting up Komodo](#setting-up-komodo), step 2           |
+| Komodo's `encryption.key`, `core.key` and `periphery.key`                                     | Komodo's `keys` volume, and your password manager                                           | [Setting up Komodo](#setting-up-komodo), step 4           |
+| The GitHub token for Komodo's git account                                                     | Komodo, under Settings > Providers                                                          | [Setting up Komodo](#setting-up-komodo), step 8           |
+| The GHCR token for Komodo's registry account, for private own-app images                      | Komodo, under Settings > Providers                                                          | [docs/ADDING-AN-APP.md](docs/ADDING-AN-APP.md), section 1 |
+| `homelab-ci`'s API key and secret, the Access service token's ID and secret, and `KOMODO_URL` | GitHub, in the `production` environment's secrets                                           | [Deploying from GitHub](#deploying-from-github), step 4   |
+| The Cloudflare API token                                                                      | Nowhere: it is typed in for each `terraform apply`                                          | [Setting up Cloudflare](#setting-up-cloudflare)           |
+| `terraform.tfvars` and `terraform.tfstate`                                                    | `terraform/cloudflare/` on your machine, gitignored, and the state in your password manager | [Setting up Cloudflare](#setting-up-cloudflare)           |
+| The domain, email addresses, existing subdomains and ntfy topic                               | `.public-guard` in each clone, gitignored                                                   | [Public guard](#public-guard)                             |
+
+## Adding, removing and rolling back apps
+
+[docs/ADDING-AN-APP.md](docs/ADDING-AN-APP.md) explains how to add an app, either one of my own or a third-party one, how to [roll back](docs/ADDING-AN-APP.md#rolling-back) one of my own by setting `IMAGE_TAG`, and how to [remove](docs/ADDING-AN-APP.md#removing-an-app) one.
 
 To roll back a Renovate update, or any other change to this repo, revert its commit and push:
 
@@ -406,3 +559,104 @@ To set it up in a clone:
    ```
 
 The hook blocks every commit until `.public-guard` exists. It reports matches by line number and never prints the values.
+
+## After a reboot (A11)
+
+Docker starts every stack again at boot, not Komodo: every long-running service in this repo has `restart: unless-stopped`. Container jobs have no restart policy, because they run and exit. A container you stopped yourself before the reboot stays stopped.
+
+1. Before rebooting, check in Komodo that every stack is healthy, and note any you have stopped on purpose.
+2. Check that Docker starts at boot. This prints `enabled`:
+
+   ```sh
+   systemctl is-enabled docker
+   ```
+
+3. If `/srv/data` or `/srv/backups` is on another disk, make Docker wait for it at boot. Otherwise Docker can start the containers before the disk is mounted, and they would write to the empty folder underneath it. Run `sudo systemctl edit docker`, add these lines, and save:
+
+   ```ini
+   [Unit]
+   RequiresMountsFor=/srv/data /srv/backups
+   ```
+
+4. Reboot the server with `sudo reboot`. While it comes back, Komodo may send alerts that the server was unreachable and that stacks changed state.
+5. After a few minutes, check on the server that every container is running, and those with a healthcheck say `healthy`. Komodo Core may have restarted once or twice while its database started:
+
+   ```sh
+   sudo docker ps -a --format 'table {{.Names}}\t{{.Status}}'
+   ```
+
+6. In Komodo, `home` is connected on the Servers page, and the `komodo`, `ingress`, `observability` and `nginx` stacks, and every app, are running and healthy. `job-hello` shows as down, as it always does between runs.
+7. `https://whoami.<domain>`, `https://nginx.<domain>` and `https://grafana.<domain>` load after an Access login, and Grafana's Apps overview dashboard shows logs from after the reboot.
+
+## Checking for leaked secrets (A12)
+
+**In this repo.** The `gitleaks` job in `.github/workflows/validate.yml` scans the whole history on every push and pull request. In the Actions tab, the newest `validate` run on `main` passed, including `gitleaks`.
+
+**In Loki.** Search Loki for each secret, to check that no container logs it. Do this after the secrets have been used: after [setting up alerts](#setting-up-alerts), including Test Alerter, and after the `deploy` job has run at least once.
+
+Loki and Grafana both log every search, and Alloy sends those logs back to Loki. Grafana also keeps a history of searches. So searching for a whole secret would write it into the logs you are checking. Search for a part of each instead: 16 characters from the middle of the value, or a third of it if it is shorter than 48 characters. Any copy of the secret in the logs contains that part, and the rest of the value stays unknown. Don't use the start or end of a token, which can be the same for every token of its kind.
+
+Check these, from your password manager, `/etc/komodo/env/core.env` and Komodo:
+
+- `NTFY_TOPIC`
+- `TUNNEL_TOKEN`
+- `GRAFANA_ADMIN_PASSWORD`
+- `KOMODO_DATABASE_PASSWORD`, `KOMODO_INIT_ADMIN_PASSWORD` and `KOMODO_WEBHOOK_SECRET`
+- the GitHub token on Komodo's git account. Periphery puts it in the URL it clones from, so a clone or pull error is the likeliest place for it to leak. Do this one after a sync or deploy has pulled the repo
+- the GHCR token on Komodo's registry account, once there is one
+- `homelab-ci`'s API secret, and the Access service token's secret
+- Komodo's `encryption.key`, `core.key` and `periphery.key`, as saved in step 4 of [setting up Komodo](#setting-up-komodo). For a key with several lines, take the part from a line in the middle, never from a line that starts with `-----`, which is the same in every key
+- every app's secret variables
+
+For each one:
+
+1. In Grafana, open Explore, choose the Loki datasource, set the time range to Last 30 days, and switch the query editor to Code.
+2. Run this, with the part of the secret between the quotes. If it contains `"` or `\`, put a `\` before each:
+
+   ```
+   {app=~".+"} |= "<part of the secret>" != "{app=~" != "%7Bapp%3D"
+   ```
+
+   The last two filters leave out the lines in which Loki and Grafana log these searches. The second is for searches that fail or time out, which Loki logs as an encoded URL.
+
+3. It finds nothing. Any line it does find is a leak, unless it is visibly the text of a search, from the `loki` or `grafana` service. The line's labels name the app. Stop it logging the secret, then change the secret. The old value stays in Loki for up to 30 days.
+
+If a search times out, search 7 days at a time. When you have finished, open Query history in Explore and delete these searches.
+
+## Handover checklist
+
+Everything still to do by hand. The checks that need the server were deferred while it was built, so none of these has been done yet.
+
+Setup:
+
+- [ ] The [public guard](#public-guard) is installed in each clone, and `.public-guard` lists the domain, email addresses, existing subdomains and ntfy topic.
+- [ ] [Cloudflare](#setting-up-cloudflare): the first `terraform plan` only adds resources, `terraform apply` succeeds, every existing subdomain behaves as before, `.terraform.lock.hcl` is committed, and `terraform.tfstate` is saved in a password manager.
+- [ ] [Komodo](#setting-up-komodo), steps 1 to 11: Komodo's keys are saved, `home` is connected, and the `homelab` sync runs without errors. On a new server it needs a second run for `ingress`.
+- [ ] Ingress, step 12: `whoami`, `komodo` and `nginx` load after an Access login, Komodo's buttons work through its real URL, existing subdomains behave as before, and `/execute` and `/read` accept the service token and reject requests without it.
+- [ ] Logging, step 13: every running stack's logs can be chosen by `app` in Grafana, and the three dashboards show data.
+- [ ] `cd-poll`, step 14: it runs by hand without errors.
+- [ ] [Deploying from GitHub](#deploying-from-github), steps 1 to 6: Terraform applied again, `homelab-ci` created with Execute on `homelab-deploy` only, the `production` environment limited to `main` with its secrets, a `deploy` run that passes, and the Renovate app installed on this repo only.
+- [ ] [Protecting the repo](#protecting-the-repo): both `main` rulesets, approval for external contributors' workflows, and the checks under "What deploys".
+- [ ] [Alerts](#setting-up-alerts), steps 1 to 10: Test Alerter arrives on your phone, Grafana lists the `ntfy` contact point, and the dashboards show logs with Grafana's bundled Loki datasource.
+- [ ] [Backups](#setting-up-backups), steps 1 to 4: `/srv/backups` is readable by root only, and both backup Procedures run without errors.
+- [ ] A reminder to renew the Access service token and `homelab-ci`'s API key before they expire, a year after they were made.
+
+Acceptance checks:
+
+- [ ] **A1**, when the first own app is added: a push to its `main` is live within 10 minutes of CI pushing the image, and a compose-only change within 10 minutes too. See [docs/ADDING-AN-APP.md](docs/ADDING-AN-APP.md), section 2.
+- [ ] **A2**, when the first own app is added: setting `IMAGE_TAG` to the previous `sha-` tag rolls it back. See [rolling back](docs/ADDING-AN-APP.md#rolling-back).
+- [ ] **A3**: Renovate's nginx update merges itself between 02:00 and 06:00 and deploys, a manual edit deploys within 5 minutes, and a push that fails a check deploys nothing. See [checking updates](#checking-updates-a3-to-a6).
+- [ ] **A4**: a major update opens a pull request and deploys nothing until it is merged.
+- [ ] **A5**: reverting Renovate's commit deploys the previous version.
+- [ ] **A6**: a core image update, such as Grafana's, merges itself and deploys, and FerretDB updates open a pull request.
+- [ ] **A7**: both jobs run on schedule, and a forced failure of each sends an ntfy alert. See [testing the failure alert](#testing-the-failure-alert).
+- [ ] **A8**: `nightly-backups` makes non-empty files, plus Komodo's own backup, and a forced failure alerts. See [setting up backups](#setting-up-backups) and [testing the backup failure alert](#testing-the-backup-failure-alert).
+- [ ] **A9**: stopping nginx's container sends a Komodo alert, and an app logging errors sends a Grafana alert. See [testing alerts](#testing-alerts).
+- [ ] **A10**: a Postgres dump restores into a throwaway container. See [testing a restore](docs/RESTORE.md#testing-a-restore-a10).
+- [ ] **A11**: after a reboot, every stack comes back healthy. See [after a reboot](#after-a-reboot-a11).
+- [ ] **A12**: gitleaks passes, and no secret is found in Loki. See [checking for leaked secrets](#checking-for-leaked-secrets-a12).
+
+Later:
+
+- [ ] Protect `main` in each of my own app repos, as in [my own app repos](#my-own-app-repos).
+- [ ] With the first own app: turn on `cd-poll`'s schedule, add the GHCR registry account if its images are private, and check A1 and A2.

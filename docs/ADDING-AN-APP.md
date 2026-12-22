@@ -5,7 +5,7 @@ There are two kinds of app:
 - **My own apps**, which have their own repo. The app's CI builds an image, and Komodo checks every 5 minutes for new images and compose file changes on `main` and deploys them. The app repo needs no deploy step, webhook or Komodo key. Follow sections 1, 2 and 4.
 - **Third-party apps**, whose compose file I write in this repo. Renovate updates their image versions, and each push to `main` deploys them. Follow sections 3 and 4.
 
-Section 5 adds scheduled jobs to either kind, and section 6 covers the alerts every app gets. An app with a database or other data also needs `scripts/backup/my-app.sh`, which calls the `lib.sh` function for each kind of data, as `komodo.sh` does (see "Backups" in README.md).
+Section 5 adds scheduled jobs to either kind, and section 6 covers the alerts every app gets. [Removing an app](#removing-an-app) undoes all of it. An app with a database or other data also needs `scripts/backup/my-app.sh`, which calls the `lib.sh` function for each kind of data, as `komodo.sh` does (see "Backups" in README.md).
 
 Either way, an app is added in two commits: first the app, then its route. The `ingress` stack can't deploy until the app's network exists, and one deploy starts every changed stack at the same time.
 
@@ -17,7 +17,7 @@ The examples use an app called `my-app`. Its name becomes its Komodo stack name 
 
 ## 1. Prepare the app's repo
 
-1. Add a workflow that tests the app, then builds and pushes its image. The repo name must be lower case. The actions are pinned to commit SHAs, so a moved tag can't change what runs with the token that pushes images. To get their updates, set up Renovate or Dependabot in the app's repo.
+1. Add a workflow that tests the app, then builds and pushes its image. The repo name must be lower case. The actions are pinned to commit SHAs, so a moved tag can't change what runs with the token that pushes images. Renovate in this repo doesn't update the SHAs in this guide, so check for newer versions when you copy it, and set up Renovate or Dependabot in the app's repo to keep them current there.
 
    ```yaml
    # .github/workflows/build.yml
@@ -86,7 +86,7 @@ The examples use an app called `my-app`. Its name becomes its Komodo stack name 
    - Komodo pulls every image in the file every 5 minutes. Give other images, such as a database, an exact version and `pull_policy: missing`, so that they are only pulled when that version changes.
    - If the app needs its own URL, take it from the environment, such as `APP_URL`. Never write the domain into the app's repo.
 
-3. Protect `main` with a ruleset that blocks force pushes and deletion, because a push there deploys to the server. On GitHub's Free plan, this only works for public repos.
+3. Protect `main` with a ruleset that blocks force pushes and deletion, because a push there deploys to the server. The steps are in [my own app repos](../README.md#my-own-app-repos) in the README. On GitHub's Free plan, this only works for public repos.
 4. Push, and check that the image appears under Packages on GitHub.
 
 New GHCR packages are private, even when the repo is public. Either make the package public, which can't be undone, or let Komodo log in: in Settings > Providers, add a registry account for `ghcr.io` with username `alex9smith` and a classic GitHub token with only the `read:packages` scope. GHCR doesn't accept fine-grained tokens. One account covers every app.
@@ -97,7 +97,7 @@ If the repo is private, also check that the GitHub token on Komodo's git account
 
 ## 2. Deploy the app
 
-1. In Komodo, under Settings > Variables, create each secret the app needs, named `<APP>_<KEY>`, such as `MY_APP_DB_PASSWORD`. Mark them as secret. Never put their values in this repo. For the app's URL, use `https://my-app.[[DOMAIN]]` in the environment, never the domain itself.
+1. In Komodo, under Settings > Variables, create each secret the app needs, named `<APP>_<KEY>`, such as `MY_APP_DB_PASSWORD`, and fill in its value. Mark them as secret. Never put their values in this repo. [Each app's variables](../README.md#each-apps-variables) in the README shows the pattern and where each is referenced. For the app's URL, use `https://my-app.[[DOMAIN]]` in the environment, never the domain itself.
 2. Copy `komodo/apps/example-own-app.toml` to `komodo/apps/my-app.toml`, uncomment the Stack, change the names, and remove the settings the app doesn't need.
 3. In `komodo/procedures.toml`, add the stack name to the pattern in `cd-poll`, such as `"my-app, other-app"`. For the first own app, also set `schedule_enabled = true`.
 4. In `terraform/cloudflare/variables.tf`, add the name to the reserved list in `existing_subdomains` and to its error message. This stops it being given a Bypass application, which would make the app public. You don't need to run Terraform.
@@ -110,6 +110,7 @@ If the repo is private, also check that the GitHub token on Komodo's git account
    - Keep data in named volumes or under `/srv/data/my-app/`, never in a relative path such as `./data`. Take the paths from variables, such as `${DATA_DIR:?}`, so they are set in the Stack's environment.
    - Take secrets from variables too, such as `${DB_PASSWORD:?}`. Never write their values here.
    - Don't publish ports or set `container_name` or `networks`, as for my own apps.
+   - Give each service that keeps running `restart: unless-stopped`, so that it comes back after a reboot. Docker restarts the containers at boot, not Komodo.
    - Add a healthcheck if the image has a command to run one, so that Komodo can report the app as unhealthy.
    - Prefer images on Docker Hub. Renovate has no release dates for GHCR and some other registries, so it waits forever for the image to be a day old and never offers an update. If the app is only published elsewhere, add a rule to `packageRules` in `renovate.json` so that its updates come as pull requests that you merge:
 
@@ -234,3 +235,57 @@ To roll back a third-party app, revert the commit that changed it, as described 
 The app stays on that image until you remove the line and push again, because `cd-poll` pulls the pinned tag, which never changes. Compose file changes on `main` still deploy. Don't set `IMAGE_TAG` in Komodo's UI, because the next sync removes it.
 
 If the compose file has to go back too, run `git revert` in the app's repo and push instead. CI then builds a new `:main` image.
+
+## Removing an app
+
+An app is removed in two commits, the reverse of adding one: first its route, then the app. Traefik is attached to the app's network until `ingress` is redeployed without it. If the app's stack went first, Docker couldn't remove that network while Traefik was on it, and if the network were later removed anyway, `ingress` couldn't deploy until its entry was taken out.
+
+The steps are the same for both kinds of app, except where they say otherwise.
+
+1. If the app has data, take a last backup: run the `nightly-backups` Procedure in Komodo, and check that `/srv/backups/my-app/` has a file from today for each kind of data.
+2. **First commit: the route.**
+   - Delete `stacks/ingress/traefik/dynamic/my-app.yml`.
+   - In `stacks/ingress/compose.yaml`, remove `my-app_default` from the `traefik` service's `networks`, and from the `networks` at the end of the file.
+   - In `komodo/stacks-core.toml`, remove the route file's line from the `ingress` stack's `config_files`.
+
+   Commit and push. `homelab-deploy` redeploys `ingress`, which cuts off every app for a few seconds. Check that `ingress` is healthy in Komodo, and that `https://my-app.<domain>` now gives Traefik's `404 page not found` after the Access login.
+3. **Second commit: the app.**
+   - Delete `komodo/apps/my-app.toml`, which holds its Stack and any Actions and Procedures for its jobs.
+   - For a third-party app, delete `stacks/apps/my-app/`, and remove the name from the pattern in `homelab-deploy` in `komodo/procedures.toml`.
+   - For my own app, remove the name from the pattern in `cd-poll` in `komodo/procedures.toml`. If it was the last own app, leave the pattern as `""` and set `schedule_enabled = false`.
+   - For each of its container jobs, delete `jobs/<name>/`. Their Stacks and Procedures are in `komodo/apps/my-app.toml`, or in `komodo/procedures.toml` if they were put there.
+   - Delete `scripts/backup/my-app.sh`, if it has one.
+   - If it is in the pattern that leaves quiet apps out of the silence alert, in `stacks/observability/grafana/provisioning/alerting/rules.yaml`, see the note below.
+   - In `terraform/cloudflare/variables.tf`, remove the name from the reserved list in `existing_subdomains` and from its error message. You don't need to run Terraform.
+   - Remove any rule for its images from `packageRules` in `renovate.json`.
+   - Search the repo for the name and for `MY_APP_`, to find anything else that refers to it.
+
+   Commit and push. The sync deletes the app's Stack, Actions and Procedures from Komodo. Deleting a Stack runs `docker compose down --remove-orphans`, which removes its containers and its default network, but not its named volumes or its data in `/srv/data`. Check that the stack has gone from Komodo, and that nothing of it is left running:
+
+   ```sh
+   sudo docker ps -a --filter label=com.docker.compose.project=my-app
+   sudo docker network ls --filter name=my-app_default
+   ```
+
+   If its network is still listed, remove it with `sudo docker network rm my-app_default`. If Komodo's clone of the stack's repo is still under your `PERIPHERY_ROOT_DIRECTORY`, normally in `/etc/komodo/stacks/my-app`, delete that folder with `sudo rm -rf`.
+
+   A job Stack is never deployed, so Komodo sees it as down and deletes it without running `docker compose down`. Its runs leave its default network behind, so remove that for each of the app's jobs, if `sudo docker network ls` lists it:
+
+   ```sh
+   sudo docker network rm job-<name>_default
+   ```
+
+4. In Komodo, under Settings > Variables, delete the app's variables, such as `MY_APP_DB_PASSWORD`. Do this after the second commit has deployed, so that nothing still refers to them. If the app used a token or key from another service, revoke it there too.
+5. When you are sure you won't want it back, delete its data and backups. This can't be undone:
+
+   ```sh
+   sudo docker volume ls --filter label=com.docker.compose.project=my-app
+   sudo docker volume rm <each volume listed>
+   sudo rm -rf /srv/data/my-app /srv/backups/my-app
+   ```
+
+   Until then, its backups stay in `/srv/backups/my-app/`, and aren't pruned any more, because the nightly run only prunes apps that have a script.
+
+For my own app, also think about its repo: its CI can keep pushing images, but nothing deploys them. If its images were private and it was the last own app, the GHCR registry account in Komodo's Settings > Providers can go too.
+
+**The silence alert.** Grafana alerts when an app that logged in the last 24 hours has logged nothing for 30 minutes, so a removed app sets it off about 35 to 40 minutes after it stops, and it clears 24 hours after its last line. To avoid that, leave the app in the quiet pattern, or add it there, in the second commit, and take it out in a later commit a day or more after.

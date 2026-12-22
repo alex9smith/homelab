@@ -83,6 +83,8 @@ A Stack's `after` setting could order the two within one sync, but isn't used. W
 
 When a server is new or rebuilt, one sync deploys everything, so `ingress` usually fails on that first run and the sync has to be run again. The README says so.
 
+Updated 2026-12-22: third-party apps are added the same way, and removing an app is the reverse, its route first and then the app. Deleting a Stack runs `docker compose down`, which can't remove the app's network while Traefik is still attached to it. ADDING-AN-APP.md has the steps.
+
 ## 2026-12-21: how the deploy job waits for `homelab-deploy`
 
 In Komodo v2.4.0, `/execute` replies as soon as the run is recorded, with no option to wait. The job therefore takes the run's id from that reply and polls `GetUpdate` on `/read` every 10 seconds until the run is complete, then fails if Komodo reports it failed. It doesn't print the run's logs, because they can quote config, including the domain. For the same reason it never prints curl's or jq's error messages, which can name the host, or Komodo's error text, only exit codes and HTTP statuses.
@@ -179,3 +181,32 @@ Renovate also finds the actions in `.github/workflows/`, which are pinned to com
 
 - **CI checks the shell scripts with shellcheck.** The `ubuntu-26.04` runner image comes with shellcheck 0.11.0, so CI downloads nothing for it. It checks every `scripts/**/*.sh` file and follows `source` into `lib.sh`. `lib.sh` has no shebang, because it is only sourced, so a `shell=bash` directive tells shellcheck which shell it is written for.
 - **Renovate updates images pinned outside compose files.** A regex manager finds every `image:tag@sha256:digest` in `scripts/backup/lib.sh`, `README.md` and `docs/RESTORE.md`, and the usual rules apply to it. `alpine` there is automerged like any minor or digest update. Changing only those files deploys nothing new, because no stack changes. `keinos/sqlite3` always opens a pull request, because it is one person's image and runs as root with an app's data. The `komodo-cli` image in `RESTORE.md` matches the Komodo rules, so it comes in the Komodo pull request and stays on the same version as Komodo, which its restore needs.
+
+## 2026-12-22: `main` is protected by two rulesets, set up by hand
+
+REQ-SC-1 asks for only Alex and the Renovate app to be able to push to `main`, with force pushes blocked. In a GitHub ruleset, an actor on the bypass list skips every rule in that ruleset, so one ruleset can't do both. `main: who can push` has Restrict updates, with Alex and Renovate on its bypass list. `main: no force pushes` has Block force pushes and Restrict deletions, with no bypass list, and GitHub applies both rulesets to `main`. Since May 2026, a repository ruleset can name an individual user as a bypass actor. Where GitHub doesn't offer that, the README falls back to the Repository admin role, which only Alex has.
+
+Neither ruleset requires a pull request or passing checks. Alex pushes to `main` directly, as the plan intends, and Renovate's branch automerge pushes its branch to `main` once its own checks have passed, which is why it is on the bypass list. The `deploy` job waits for the checks on `main` anyway.
+
+The rulesets aren't a file in this repo. GitHub can import a ruleset from JSON, but nothing here could apply one: CI has no admin token, by design, so Alex would still set it up by hand in GitHub's UI. The README lists those steps instead, with the Actions approval setting and the checks that only `main` deploys. They haven't been applied yet.
+
+## 2026-12-22: how A12 searches Loki for secrets
+
+Loki logs the text of every query it runs, Grafana logs the queries it sends to Loki, and Alloy sends both logs back to Loki. Grafana also keeps a history of Explore searches. Searching Loki for a whole secret would write it into the logs being checked. The README's A12 steps search for 16 characters from the middle of each secret instead, or a third of a short one. Any copy of the secret in the logs contains that part, and the rest of the value stays unknown. The query leaves out lines that contain the start of the query itself, so logged searches aren't taken for a leak. It does this for the plain text and for the URL-encoded form, which Loki logs when a request fails or times out. The ntfy topic is one of the secrets checked, because Grafana's debug logs would print it.
+
+The plan's "known test secret value" is read as the real secrets, checked in part, rather than a separate test value. A test value would only show up in the logs if something used it, which would need a change to a stack.
+
+## 2026-12-22: where the plan's uncertainties ended up
+
+| #   | Outcome                                                                                                                                                                   |
+| --- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| U1  | Not encountered yet: no upstream compose file is used.                                                                                                                   |
+| U2  | Not checked. Using an upstream compose file at a release tag isn't set up, though `renovate.json` has its regex manager.                                                 |
+| U3  | Covered as planned, by `homelab-deploy`'s second stage.                                                                                                                  |
+| U4  | Fallback not needed, from Komodo's source: the HTTP job sets `Host` through Deno's client. Still to confirm on the server with A7.                                        |
+| U5  | Fallback applied: Komodo isn't redeployed by Komodo.                                                                                                                     |
+| U6  | Fallback applied before testing, changed to one `BatchDeployStack` stage, because of `GlobalAutoUpdate`'s 10-minute digest cache.                                         |
+| U7  | Fallback not needed, from Komodo's source: a failed `RunStackService` fails its Procedure. Still to confirm on the server with A7.                                         |
+| U8  | Field names follow Komodo v2.4.0. Managed mode is replaced by delete mode, as above. The first sync shows any field Komodo rejects.                                       |
+| U9  | Fallback not needed: Komodo has an Ntfy endpoint type.                                                                                                                   |
+| U10 | Applied for Komodo's and FerretDB's GHCR images, which have `minimumReleaseAge` set to `0 days` and never automerge. ADDING-AN-APP.md says how to handle other GHCR images. |
