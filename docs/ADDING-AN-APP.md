@@ -5,7 +5,7 @@ There are two kinds of app:
 - **My own apps**, which have their own repo. The app's CI builds an image, and Komodo checks every 5 minutes for new images and compose file changes on `main` and deploys them. The app repo needs no deploy step, webhook or Komodo key. Follow sections 1, 2 and 4.
 - **Third-party apps**, whose compose file I write in this repo. Renovate updates their image versions, and each push to `main` deploys them. Follow sections 3 and 4.
 
-Section 5 adds scheduled jobs to either kind, and section 6 covers the alerts every app gets. [Removing an app](#removing-an-app) undoes all of it. An app with a database or other data also needs `scripts/backup/my-app.sh`, which calls the `lib.sh` function for each kind of data, as `komodo.sh` does (see "Backups" in README.md).
+Section 5 adds scheduled jobs to either kind, and section 6 covers the alerts every app gets. [Removing an app](#removing-an-app) undoes all of it. An app with a database or other data also needs `scripts/backup/my-app.sh`, which calls the `lib.sh` function for each kind of data, as `komodo.sh` does (see [Backups](SETUP.md#backups)).
 
 Either way, an app is added in two commits: first the app, then its route. The `ingress` stack can't deploy until the app's network exists, and one deploy starts every changed stack at the same time.
 
@@ -86,7 +86,7 @@ The examples use an app called `my-app`. Its name becomes its Komodo stack name 
    - Komodo pulls every image in the file every 5 minutes. Give other images, such as a database, an exact version and `pull_policy: missing`, so that they are only pulled when that version changes.
    - If the app needs its own URL, take it from the environment, such as `APP_URL`. Never write the domain into the app's repo.
 
-3. Protect `main` with a ruleset that blocks force pushes and deletion, because a push there deploys to the server. The steps are in [my own app repos](../README.md#my-own-app-repos) in the README. On GitHub's Free plan, this only works for public repos.
+3. Protect `main` with a ruleset that blocks force pushes and deletion, because a push there deploys to the server. The steps are in [my own app repos](SETUP.md#my-own-app-repos) in SETUP.md. On GitHub's Free plan, this only works for public repos.
 4. Push, and check that the image appears under Packages on GitHub.
 
 New GHCR packages are private, even when the repo is public. Either make the package public, which can't be undone, or let Komodo log in: in Settings > Providers, add a registry account for `ghcr.io` with username `alex9smith` and a classic GitHub token with only the `read:packages` scope. GHCR doesn't accept fine-grained tokens. One account covers every app.
@@ -97,7 +97,7 @@ If the repo is private, also check that the GitHub token on Komodo's git account
 
 ## 2. Deploy the app
 
-1. In Komodo, under Settings > Variables, create each secret the app needs, named `<APP>_<KEY>`, such as `MY_APP_DB_PASSWORD`, and fill in its value. Mark them as secret. Never put their values in this repo. [Each app's variables](../README.md#each-apps-variables) in the README shows the pattern and where each is referenced. For the app's URL, use `https://my-app.[[DOMAIN]]` in the environment, never the domain itself.
+1. In Komodo, under Settings > Variables, create each secret the app needs, named `<APP>_<KEY>`, such as `MY_APP_DB_PASSWORD`, and fill in its value. Mark them as secret. Never put their values in this repo. [Each app's variables](SETUP.md#each-apps-variables) in SETUP.md shows the pattern and where each is referenced. For the app's URL, use `https://my-app.[[DOMAIN]]` in the environment, never the domain itself.
 2. Copy `komodo/apps/example-own-app.toml` to `komodo/apps/my-app.toml`, uncomment the Stack, change the names, and remove the settings the app doesn't need.
 3. In `komodo/procedures.toml`, add the stack name to the pattern in `cd-poll`, such as `"my-app, other-app"`. For the first own app, also set `schedule_enabled = true`.
 4. In `terraform/cloudflare/variables.tf`, add the name to the reserved list in `existing_subdomains` and to its error message. This stops it being given a Bypass application, which would make the app public. You don't need to run Terraform.
@@ -131,7 +131,7 @@ If the repo is private, also check that the GitHub token on Komodo's git account
 5. Add the name to the reserved list in `terraform/cloudflare/variables.tf`, as in section 2.
 6. Commit and push. Once the checks pass, `homelab-deploy` deploys the app. Check that its stack is healthy in Komodo.
 
-From then on, Renovate keeps its images up to date. To roll back an update, revert its commit, as described in the README.
+From then on, Renovate keeps its images up to date. To roll back an update, revert its commit, as described in [SETUP.md](SETUP.md#adding-removing-and-rolling-back-apps).
 
 Using an upstream repo's compose file at a release tag, instead of writing one here, isn't set up yet.
 
@@ -202,7 +202,7 @@ Don't add a job stack to the `homelab-deploy` pattern. That would start it on ev
 
 ## 6. Check its alerts
 
-Every stack gets the same alerts, with no change here (see "Alerts" in README.md):
+Every stack gets the same alerts, with no change here (see [Alerts](SETUP.md#alerts)):
 
 - Komodo alerts when the app's stack stops or restarts outside a deploy, or a container with a healthcheck fails it.
 - Grafana alerts when the app logs more than 50 error lines in 5 minutes. It counts lines whose level is `error`, `critical` or `fatal`, from a JSON `level` field or the text of the line, and pino-style numeric levels `50` and `60`.
@@ -221,7 +221,7 @@ Rarely, `cd-poll` and a `homelab-deploy` sync deploy the same stack at the same 
 
 ## Rolling back
 
-To roll back a third-party app, revert the commit that changed it, as described in the README. For my own apps, to go back to an earlier image:
+To roll back a third-party app, revert the commit that changed it, as described in [SETUP.md](SETUP.md#adding-removing-and-rolling-back-apps). For my own apps, to go back to an earlier image:
 
 1. Find its `sha-` tag under Packages on GitHub.
 2. Add it to the `environment` in `komodo/apps/my-app.toml`:

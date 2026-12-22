@@ -1,4 +1,4 @@
-# For status, logs and alerts only. Komodo can't redeploy itself, so update it by hand (see README.md).
+# For status, logs and alerts only. Komodo can't redeploy itself, so update it by hand (see docs/SETUP.md).
 # Removing this entry makes the sync take Komodo's own containers down.
 [[stack]]
 name = "komodo"

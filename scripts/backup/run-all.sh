@@ -8,7 +8,7 @@
 #
 # Environment, all optional:
 #   BACKUP_ROOT        where backups go, default /srv/backups. It must already exist.
-#   BACKUP_FORCE_FAIL  "true" or "empty" makes every dump fail, to test the alert (see README.md). Anything else
+#   BACKUP_FORCE_FAIL  "true" or "empty" makes every dump fail, to test the alert (see docs/SETUP.md). Anything else
 #                      is ignored. In Komodo it comes from .backup.env in the clone, written from the Repo's
 #                      environment, which overrides this.
 set -euo pipefail

@@ -166,11 +166,11 @@ The archive holds the contents of the directory or volume, with each file's owne
 
 Restore Komodo from its own backup, made at 01:15 by the `komodo-database-backup` Procedure. The nightly Postgres dump from `scripts/backup/komodo.sh` can't restore Komodo: it proves that the postgres backup works, which is what [Testing a restore](#testing-a-restore-a10) checks. FerretDB keeps its list of collections and indexes in tables that belong to the DocumentDB extension, and `pg_dumpall` leaves out the data of such tables, so in a restored copy the collections' data is there but FerretDB can't find it.
 
-Komodo's backup needs Komodo's keys from step 4 of [setting up Komodo](../README.md#setting-up-komodo). Komodo encrypts secrets in its database with `encryption.key`, and doesn't start with a different one. Periphery rejects a Core without the same `core.key`. The restored database pins Periphery's public key on the `home` Server, so Core rejects a Periphery without the same `periphery.key` until you accept its new key.
+Komodo's backup needs Komodo's keys from step 4 of [setting up Komodo](SETUP.md#setting-up-komodo). Komodo encrypts secrets in its database with `encryption.key`, and doesn't start with a different one. Periphery rejects a Core without the same `core.key`. The restored database pins Periphery's public key on the `home` Server, so Core rejects a Periphery without the same `periphery.key` until you accept its new key.
 
 To rebuild Komodo from its own backup on an empty server, or after removing the `komodo` stack's volumes:
 
-1. Clone this repo and recreate `/etc/komodo/env/` as in steps 1 and 2 of [setting up Komodo](../README.md#setting-up-komodo), with the same `KOMODO_DATABASE_PASSWORD`. Put the backup folders back in `/srv/backups/komodo/`.
+1. Clone this repo and recreate `/etc/komodo/env/` as in steps 1 and 2 of [setting up Komodo](SETUP.md#setting-up-komodo), with the same `KOMODO_DATABASE_PASSWORD`. Put the backup folders back in `/srv/backups/komodo/`.
 2. Create Komodo's containers and volumes without starting them, then start only the database services:
 
    ```sh
@@ -207,8 +207,8 @@ To rebuild Komodo from its own backup on an empty server, or after removing the 
 
    If you don't have `periphery.key`, because it wasn't saved at setup, skip the last command. Periphery then makes a new key when it starts.
 
-5. Start the rest of Komodo with `sudo $compose up -d`, which is the command from step 3 of [setting up Komodo](../README.md#setting-up-komodo).
-6. Log in to Komodo and open the Servers page. `home` connects within a minute. If Periphery has a new key, Komodo shows `home` as not connected, because the restored database expects the old key. Open `home`, check that the key Komodo offers to accept is the one Periphery printed when it started (`sudo $compose logs periphery`), and accept it. Then save the new `periphery.key` as in step 4 of [setting up Komodo](../README.md#setting-up-komodo).
+5. Start the rest of Komodo with `sudo $compose up -d`, which is the command from step 3 of [setting up Komodo](SETUP.md#setting-up-komodo).
+6. Log in to Komodo and open the Servers page. `home` connects within a minute. If Periphery has a new key, Komodo shows `home` as not connected, because the restored database expects the old key. Open `home`, check that the key Komodo offers to accept is the one Periphery printed when it started (`sudo $compose logs periphery`), and accept it. Then save the new `periphery.key` as in step 4 of [setting up Komodo](SETUP.md#setting-up-komodo).
 
 ## Testing a restore (A10)
 

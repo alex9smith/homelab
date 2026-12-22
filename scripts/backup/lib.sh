@@ -25,7 +25,7 @@ BACKUP_TAR_IMAGE="alpine:3.25.1@sha256:deacde40308b959536d03736c06b3d40e09018915
 : "${BACKUP_ROOT:=/srv/backups}"
 : "${BACKUP_DATE:=$(date +%F)}"
 # "true" makes every dump exit non-zero, and "empty" makes every dump write nothing. Anything else is ignored.
-# run-all.sh sets it from the BACKUP_FORCE_FAIL Komodo variable, to test the failure alert (see README.md).
+# run-all.sh sets it from the BACKUP_FORCE_FAIL Komodo variable, to test the failure alert (see docs/SETUP.md).
 : "${BACKUP_FORCE_FAIL:=}"
 
 backup_log() { printf '%s\n' "$*" >&2; }

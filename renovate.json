@@ -79,10 +79,10 @@
     {
       "customType": "regex",
       "description": [
-        "Images pinned by tag and digest outside compose files: the backup scripts' short-lived containers, and the commands in the README and RESTORE.md.",
+        "Images pinned by tag and digest outside compose files: the backup scripts' short-lived containers, and the commands in SETUP.md and RESTORE.md.",
         "The komodo-cli image in RESTORE.md is updated in the Komodo pull request, so it stays on Komodo's version."
       ],
-      "managerFilePatterns": ["/^scripts/backup/lib\\.sh$/", "/^README\\.md$/", "/^docs/RESTORE\\.md$/"],
+      "managerFilePatterns": ["/^scripts/backup/lib\\.sh$/", "/^docs/SETUP\\.md$/", "/^docs/RESTORE\\.md$/"],
       "matchStrings": [
         "(?<depName>[a-z0-9][a-z0-9._/-]*[a-z0-9]):(?<currentValue>[A-Za-z0-9][A-Za-z0-9._-]*)@(?<currentDigest>sha256:[a-f0-9]{64})"
       ],

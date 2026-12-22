@@ -1,6 +1,6 @@
 # Based on Komodo's FerretDB example:
 # https://github.com/moghtech/komodo/blob/v2.4.0/compose/ferretdb.compose.yaml
-# Start and update this stack by hand (see "Setting up Komodo" in README.md). Komodo can't redeploy itself.
+# Start and update this stack by hand (see "Setting up Komodo" in docs/SETUP.md). Komodo can't redeploy itself.
 
 services:
   # Database updates can be breaking. Read the FerretDB release notes, and update both images together.

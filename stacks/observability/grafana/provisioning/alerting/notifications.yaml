@@ -1,7 +1,7 @@
 apiVersion: 1
 
 # Where Grafana's alerts go. This file is one of the two places the ntfy URL is defined. The other is Komodo's
-# alerter, and "Replacing ntfy" in README.md lists both.
+# alerter, and "Replacing ntfy" in docs/SETUP.md lists both.
 #
 # The topic comes from Grafana's NTFY_TOPIC environment variable, which the observability Stack sets from the
 # NTFY_TOPIC secret variable in Komodo, so it is never in this repo. Grafana replaces $NAME with the environment

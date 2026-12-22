@@ -1,5 +1,5 @@
 # Sends Komodo's alerts to ntfy. This is one of the two places the ntfy URL is defined. The other is Grafana's
-# contact point, and "Replacing ntfy" in README.md lists both.
+# contact point, and "Replacing ntfy" in docs/SETUP.md lists both.
 #
 # The topic is the NTFY_TOPIC secret variable, created in Komodo's UI only, never in this repo. Komodo fills it in
 # each time it sends an alert, and hides the URL in its logs. Anyone who knows the topic can read the alerts.

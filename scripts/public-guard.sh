@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Fails if a value listed in .public-guard appears in a tracked or staged file.
-# Runs as a pre-commit hook and in CI. See README.md.
+# Runs as a pre-commit hook and in CI. See docs/SETUP.md.
 # Never prints the values: matches are reported by their line in .public-guard.
 set -euo pipefail
 
@@ -12,7 +12,7 @@ if [ ! -f .public-guard ]; then
     echo "public-guard: no .public-guard file in CI, skipped"
     exit 0
   fi
-  echo "public-guard: .public-guard not found, see README.md" >&2
+  echo "public-guard: .public-guard not found, see docs/SETUP.md" >&2
   exit 1
 fi
 
@@ -41,7 +41,7 @@ while IFS= read -r value || [ -n "$value" ]; do
 done < .public-guard
 
 if [ "${#values[@]}" -eq 0 ]; then
-  echo "public-guard: .public-guard has no values, see README.md" >&2
+  echo "public-guard: .public-guard has no values, see docs/SETUP.md" >&2
   exit 1
 fi
 

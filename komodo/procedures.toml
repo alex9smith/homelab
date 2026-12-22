@@ -38,7 +38,7 @@ executions = [
   { execution.type = "BatchDeployStackIfChanged", execution.params.pattern = "ingress, observability, nginx" },
 ]
 
-# Nightly backups (see "Backups" in README.md and docs/RESTORE.md). Both run before Renovate's 02:00 to 06:00
+# Nightly backups (see "Backups" in docs/SETUP.md and docs/RESTORE.md). Both run before Renovate's 02:00 to 06:00
 # automerge window, so every automatic update has a fresh backup from a few hours before.
 
 # Komodo's own database, with its built-in backup. Core writes a dated folder to /backups, which is
