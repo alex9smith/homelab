@@ -15,6 +15,8 @@ The examples use an app called `my-app`. Its name becomes its Komodo stack name 
 - It can't be the name of an existing subdomain.
 - It will be visible in this public repo, even if the app's repo is private.
 
+The steps below change several files that have to agree. `scripts/check-config.py` runs in CI and names any file you missed, such as a config file that isn't in `config_files` or an app that isn't in its Procedure's pattern, and nothing deploys until it passes. To run it before you push, see [Checking changes locally](SETUP.md#checking-changes-locally).
+
 ## 1. Prepare the app's repo
 
 1. Add a workflow that tests the app, then builds and pushes its image. The repo name must be lower case. The actions are pinned to commit SHAs, so a moved tag can't change what runs with the token that pushes images. Renovate in this repo doesn't update the SHAs in this guide, so check for newer versions when you copy it, and set up Renovate or Dependabot in the app's repo to keep them current there.
@@ -111,6 +113,7 @@ If the repo is private, also check that the GitHub token on Komodo's git account
    - Take secrets from variables too, such as `${DB_PASSWORD:?}`. Never write their values here.
    - Don't publish ports or set `container_name` or `networks`, as for first-party apps.
    - Give each service that keeps running `restart: unless-stopped`, so that it comes back after a reboot. Docker restarts the containers at boot, not Komodo.
+   - If the app has config files here, mount their directory, not the files, and list every file under `config_files` in its Stack, as the `observability` stack does in `komodo/stacks-core.toml`. Otherwise changes to them aren't deployed.
    - Add a healthcheck if the image has a command to run one, so that Komodo can report the app as unhealthy.
    - Prefer images on Docker Hub. Renovate has no release dates for GHCR and some other registries, so it waits forever for the image to be a day old and never offers an update. If the app is only published elsewhere, add a rule to `packageRules` in `renovate.json` so that its updates come as pull requests that you merge:
 
@@ -215,7 +218,7 @@ For a third-party app, edit its compose file or `komodo/apps/my-app.toml` and pu
 - **Code and compose file:** push to the app's `main`. A compose file change is live within about 5 minutes, and a new image within about 5 minutes of CI finishing. If one commit changes both, the new compose file may run with the old image until the next check.
 - **Environment:** edit `komodo/apps/my-app.toml` and push. `homelab-deploy` applies it. `cd-poll` doesn't read this repo.
 - **A secret's value:** change the variable in Komodo. The next `cd-poll` run deploys it, or deploy the stack from its page.
-- **Stopping the app:** `cd-poll` runs `docker compose up -d` on every stack in its pattern every 5 minutes, which starts any of the app's containers that were stopped, and runs one-off services, such as a migration, again. To keep the app down, remove it from the `cd-poll` pattern in `komodo/procedures.toml` and push, then stop it in Komodo.
+- **Stopping the app:** `cd-poll` runs `docker compose up -d` on every stack in its pattern every 5 minutes, which starts any of the app's containers that were stopped, and runs one-off services, such as a migration, again. To keep the app down, set `deploy = false` in `komodo/apps/my-app.toml`, remove it from the `cd-poll` pattern in `komodo/procedures.toml` and push, then stop it in Komodo. With `deploy = true`, the next sync would start it again.
 
 Rarely, `cd-poll` and a `homelab-deploy` sync deploy the same stack at the same moment. Komodo refuses the second deploy because the stack is busy, so that Procedure fails and alerts once. The next `cd-poll` run deploys the stack as normal.
 

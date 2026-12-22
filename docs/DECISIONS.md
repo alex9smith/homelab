@@ -214,3 +214,11 @@ The plan's "known test secret value" is read as the real secrets, checked in par
 ## 2026-12-22: the setup and running instructions are in SETUP.md, not the README
 
 The plan puts the Cloudflare checklist, rollback, "Replacing ntfy" and the public guard's setup in `README.md`. The owner asked for a short README that says what the project is and how it works, so they are in `docs/SETUP.md` with the rest of the instructions, and the README links to it.
+
+## 2026-12-22: CI checks that files which change together agree
+
+Adding an app means editing about six files, and a forgotten one can go unnoticed: without a `config_files` entry or a place in the deploy pattern, later changes don't deploy and nothing fails. `scripts/check-config.py` compares them in the `config` job, so a mismatch stops the deploy. It passes after each commit of adding and removing an app, as ADDING-AN-APP.md describes them.
+
+- Every app's name has to be in the reserved subdomains as soon as it has a Stack, before it has a route.
+- Files next to a job's compose file don't need `config_files`, because each run of a job pulls the whole repo. The `komodo` stack's don't either, because it is updated by hand.
+- `cd-poll` has to list every first-party app with `deploy = true`. To stop an app, ADDING-AN-APP.md now sets `deploy = false` as well as taking it out of the pattern. Komodo v2.4.0's source shows that a sync deploys any stack with `deploy = true` that isn't running, so the next push would have started it again.

@@ -33,7 +33,7 @@ The stacks:
 | `jobs/<job>/`                    | Compose files for scheduled container jobs           |
 | `komodo/`                        | Komodo resources as TOML, applied by a Resource Sync |
 | `terraform/cloudflare/`          | Cloudflare Access, tunnel and wildcard DNS record    |
-| `scripts/`                       | Backup scripts and the public guard                  |
+| `scripts/`                       | Backup scripts, the config check and public guard    |
 | `docs/`                          | Guides and decisions                                 |
 | `.github/workflows/validate.yml` | Checks run on every push and pull request            |
 

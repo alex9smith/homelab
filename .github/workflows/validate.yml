@@ -46,6 +46,10 @@ jobs:
           sys.exit(failed)
           EOF
 
+      # Files that have to change together, such as when adding an app. See docs/ADDING-AN-APP.md.
+      - name: Consistency between files
+        run: scripts/check-config.py
+
       # shellcheck comes with the runner image. --external-sources lets it read lib.sh where an app's script sources it.
       - name: Shell scripts
         run: |

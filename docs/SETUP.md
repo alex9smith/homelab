@@ -4,6 +4,7 @@ How to set up everything in this repo, check that it works and keep it running. 
 
 - [Setting up from scratch](#setting-up-from-scratch)
 - [Public guard](#public-guard)
+- [Checking changes locally](#checking-changes-locally)
 - [Setting up Cloudflare](#setting-up-cloudflare)
 - [Setting up Komodo](#setting-up-komodo)
 - [Deploying from GitHub](#deploying-from-github)
@@ -50,6 +51,16 @@ To set it up in a clone:
    ```
 
 The hook blocks every commit until `.public-guard` exists. It reports matches by line number and never prints the values.
+
+## Checking changes locally
+
+`scripts/check-config.py` fails when files that have to change together disagree, such as a config file missing from `config_files`, an app missing from the `homelab-deploy` or `cd-poll` pattern or from the reserved subdomains, or a variable that a compose file needs and its Stack doesn't set. CI runs it on every push and pull request. To run it before you push, you need Python 3.11 or newer and Docker Compose:
+
+```sh
+python3 scripts/check-config.py
+```
+
+It only reads the repo, includes files you haven't committed yet, and never prints a variable's value.
 
 ## Setting up Cloudflare
 
