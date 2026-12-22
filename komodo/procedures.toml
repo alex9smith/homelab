@@ -38,6 +38,66 @@ executions = [
   { execution.type = "BatchDeployStackIfChanged", execution.params.pattern = "ingress, observability, nginx" },
 ]
 
+# Nightly backups (see "Backups" in README.md and docs/RESTORE.md). Both run before Renovate's 02:00 to 06:00
+# automerge window, so every automatic update has a fresh backup from a few hours before.
+
+# Komodo's own database, with its built-in backup. Core writes a dated folder to /backups, which is
+# <BACKUP_ROOT>/komodo on the server, and keeps the newest 14. Komodo's default procedures are turned off, so this
+# replaces its "Backup Core Database" Procedure.
+[[procedure]]
+name = "komodo-database-backup"
+[procedure.config]
+schedule_enabled = true
+schedule_format = "Cron"
+schedule = "0 15 1 * * *"
+schedule_timezone = "Europe/London"
+schedule_alert = false
+failure_alert = true
+webhook_enabled = false
+[[procedure.config.stage]]
+name = "Back up"
+executions = [
+  { execution.type = "BackupCoreDatabase", execution.params = {} },
+]
+
+# Clones this repo into Periphery and, on each pull, runs every app's backup script. Nothing pulls it except the
+# nightly-backups Procedure below. The command runs as root in the Periphery container, from the repo's root, with
+# the Docker CLI and <BACKUP_ROOT> and <DATA_ROOT> mounted at the same paths as on the server.
+[[repo]]
+name = "homelab-scripts"
+[repo.config]
+server = "home"
+git_provider = "github.com"
+git_account = "alex9smith"
+repo = "alex9smith/homelab"
+branch = "main"
+webhook_enabled = false
+# Komodo writes this to .backup.env in the clone before each run, and run-all.sh reads it from there, so the value is
+# never part of a command. BACKUP_FORCE_FAIL is only created in Komodo to test the failure alert. Without it, the
+# value stays as written, and the scripts ignore it, as they do anything but "true" and "empty".
+environment = """
+BACKUP_FORCE_FAIL = [[BACKUP_FORCE_FAIL]]
+"""
+env_file_path = ".backup.env"
+on_pull.command = "scripts/backup/run-all.sh"
+
+[[procedure]]
+name = "nightly-backups"
+[procedure.config]
+schedule_enabled = true
+schedule_format = "Cron"
+schedule = "0 30 1 * * *"
+schedule_timezone = "Europe/London"
+schedule_alert = false
+failure_alert = true
+webhook_enabled = false
+[[procedure.config.stage]]
+name = "Back up apps"
+executions = [
+  # Pulls main, then runs scripts/backup/run-all.sh. Fails, and so alerts, if any app's backup fails.
+  { execution.type = "PullRepo", execution.params.repo = "homelab-scripts" },
+]
+
 # Host-wide jobs, which belong to no app, go below. An app's own jobs go in komodo/apps/<app>.toml.
 # See "5. Add a job" in docs/ADDING-AN-APP.md.
 

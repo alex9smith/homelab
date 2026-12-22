@@ -153,7 +153,7 @@ This is done by hand, once, after [setting up Cloudflare](#setting-up-cloudflare
     - Account `alex9smith`, repo `alex9smith/homelab`, branch `main`, resource path `komodo`.
     - Turn on Delete Unmatched Resources. Leave Managed, Sync Variables and Sync User Groups off, because this repo is public.
     - Don't add its webhook to GitHub.
-11. Execute the sync. It adds the `komodo` stack and the [scheduled jobs](#scheduled-jobs), deploys the `ingress`, `observability` and `nginx` stacks, and deletes the unused default builder. `ingress` fails on this first sync, because it joins the networks of the apps in `komodo/apps/`, such as `nginx`, and those don't exist until the apps are running. Run the sync again once the apps are running, and `ingress` deploys.
+11. Execute the sync. It adds the `komodo` stack, the [scheduled jobs](#scheduled-jobs) and the [backups](#backups), deploys the `ingress`, `observability` and `nginx` stacks, and deletes the unused default builder. `ingress` fails on this first sync, because it joins the networks of the apps in `komodo/apps/`, such as `nginx`, and those don't exist until the apps are running. Run the sync again once the apps are running, and `ingress` deploys.
 12. Check ingress:
     - `https://whoami.<domain>` and `https://komodo.<domain>` load after an Access login. From now on, use that Komodo URL instead of the SSH tunnel.
     - `https://nginx.<domain>` shows nginx's welcome page after an Access login.
@@ -237,7 +237,7 @@ Jobs are Komodo Procedures with a schedule, in Europe/London time. A Procedure t
 | `nginx-request` | `komodo/apps/nginx.toml` | Every hour from 07:20 to 23:20 | Runs the `nginx-request` Action, which requests nginx's page through Traefik and fails if it doesn't load |
 | `job-hello`     | `komodo/procedures.toml` | 07:30 every day                | Runs `jobs/hello/compose.yaml` once in the `job-hello` stack, which prints a line and exits               |
 
-The HTTP job gets nginx's hostname from the `DOMAIN` variable created in [setting up Komodo](#setting-up-komodo), so neither job needs a new variable. Neither runs between 01:00 and 07:00, when the nightly backups and Renovate's automerge window run, and updates can restart stacks. The HTTP job tries 3 times, waiting 15 and then 30 seconds between tries, so a short restart doesn't alert.
+The HTTP job gets nginx's hostname from the `DOMAIN` variable created in [setting up Komodo](#setting-up-komodo), so neither job needs a new variable to run. Neither runs between 01:00 and 07:00, when the nightly backups and Renovate's automerge window run, and updates can restart stacks. The HTTP job tries 3 times, waiting 15 and then 30 seconds between tries, so a short restart doesn't alert.
 
 To check them, open each Procedure in Komodo after its scheduled time. Its last run finished without errors, and `job-hello`'s run shows the container's output. That output is also in the Platform dashboard in Grafana, under the container job panels. `job-hello` shows as down between runs, which is expected: it is never deployed, and it doesn't send stack alerts.
 
@@ -251,6 +251,55 @@ One variable makes both jobs fail, without changing this repo. Each job reads it
 4. Delete `JOBS_FORCE_FAIL`, or set it to `false`, and run both Procedures again. Both finish without errors.
 
 While the variable is `true`, every scheduled run fails and alerts too.
+
+## Backups
+
+Two Procedures back up the server every night, before Renovate's 02:00 to 06:00 automerge window. Both are in `komodo/procedures.toml`, and a failure alerts.
+
+| Procedure                | Runs  | What it does                                                                                                                                  |
+| ------------------------ | ----- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `komodo-database-backup` | 01:15 | Komodo's built-in backup of its own database, into a dated folder in `/srv/backups/komodo/`. Komodo keeps the newest 14                     |
+| `nightly-backups`        | 01:30 | Pulls this repo into the `homelab-scripts` Repo, whose on-pull command runs `scripts/backup/run-all.sh`. That runs every app's backup script |
+
+`run-all.sh` runs each script in `scripts/backup/` except `lib.sh`, as root in the Periphery container. Each writes `/srv/backups/<app>/<YYYY-MM-DD>_<kind>.<ext>`, and the newest 14 of each are kept. A dump that exits with an error, is empty or looks cut short counts as failed, and leaves no file. If any app fails, the Procedure fails. The only app script so far is `komodo.sh`, which dumps Komodo's own Postgres to prove that the postgres backup works. That dump can't restore Komodo, which is restored from its own backup instead. [docs/RESTORE.md](docs/RESTORE.md) says how to restore each kind, and Komodo.
+
+Database passwords never pass through the scripts: each dump runs inside the database's container, with the credentials in that container's environment. The backups are readable by root only. Off-site copies aren't set up yet. `run-all.sh` shows where they would go.
+
+### Setting up backups
+
+1. On the server, make the backup folder readable by root only, and make sure the data folder exists. Ideally `/srv/backups` is on a different disk from `/srv/data`. If Komodo is already running, Docker has created both folders, and these commands only set their permissions:
+
+   ```sh
+   sudo install -d -m 700 /srv/backups
+   sudo install -d -m 755 /srv/data
+   ```
+
+   Komodo's compose file has mounted both into Periphery at the same paths, and `/srv/backups/komodo` into Core as `/backups`, since setup, so Komodo doesn't need restarting.
+
+2. After the next sync, run `komodo-database-backup` and then `nightly-backups` from their pages in Komodo. Both finish without errors.
+3. Check that both made a backup:
+
+   ```sh
+   sudo ls -l /srv/backups/komodo
+   ```
+
+   It lists a folder named for today's date and time, from Komodo, and today's `<date>_postgres.sql.gz`, which isn't empty. Run `sudo ls /srv/backups/komodo/<folder>` on the folder: it contains a `COMPLETE` file, which Komodo writes once its backup has finished.
+
+4. Test a restore with [Testing a restore](docs/RESTORE.md#testing-a-restore-a10) in `docs/RESTORE.md`.
+
+To back up a new app, add `scripts/backup/<app>.sh`, which calls a function from `lib.sh` for each of its databases or data folders. `lib.sh` describes the functions, and `komodo.sh` is an example. It runs the next night, with no change in Komodo.
+
+### Testing the backup failure alert
+
+One variable makes every dump fail, without changing this repo. The `homelab-scripts` Repo writes it to a file in its clone before each run, and `run-all.sh` reads it from there. Only the values `true` and `empty` do anything, and the scripts back up as normal with any other value, or while the variable doesn't exist.
+
+1. In Komodo, under Settings > Variables, create `BACKUP_FORCE_FAIL` with the value `true`. It doesn't need to be secret.
+2. Run the `nightly-backups` Procedure. It fails, and its log says each dump failed on purpose. No backup file is written or changed.
+3. Check that an alert arrived saying the Procedure failed. Komodo sends these through its ntfy alerter, so until that alerter exists, check only that the run failed.
+4. To test the empty-file check too, set the variable to `empty` and run it again. It fails, saying each dump is empty.
+5. Delete `BACKUP_FORCE_FAIL`, or set it to `false`, and run `nightly-backups` again. It finishes without errors.
+
+While the variable is `true` or `empty`, the 01:30 run fails and alerts too. It doesn't affect `komodo-database-backup`.
 
 ## Adding and rolling back apps
 

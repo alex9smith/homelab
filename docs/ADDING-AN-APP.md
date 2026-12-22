@@ -5,7 +5,7 @@ There are two kinds of app:
 - **My own apps**, which have their own repo. The app's CI builds an image, and Komodo checks every 5 minutes for new images and compose file changes on `main` and deploys them. The app repo needs no deploy step, webhook or Komodo key. Follow sections 1, 2 and 4.
 - **Third-party apps**, whose compose file I write in this repo. Renovate updates their image versions, and each push to `main` deploys them. Follow sections 3 and 4.
 
-Section 5 adds scheduled jobs to either kind.
+Section 5 adds scheduled jobs to either kind. An app with a database or other data also needs `scripts/backup/my-app.sh`, which calls the `lib.sh` function for each kind of data, as `komodo.sh` does (see "Backups" in README.md).
 
 Either way, an app is added in two commits: first the app, then its route. The `ingress` stack can't deploy until the app's network exists, and one deploy starts every changed stack at the same time.
 
