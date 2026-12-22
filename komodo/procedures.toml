@@ -1,8 +1,8 @@
-# Deploys new images and compose changes for own apps. See docs/ADDING-AN-APP.md.
+# Deploys new images and compose changes for first-party apps. See docs/ADDING-AN-APP.md.
 [[procedure]]
 name = "cd-poll"
 [procedure.config]
-# Turn this on when adding the first own app.
+# Turn this on once there is a first-party app.
 schedule_enabled = false
 schedule_format = "Cron"
 schedule = "0 */5 * * * *"
@@ -11,9 +11,9 @@ schedule_alert = false
 failure_alert = true
 webhook_enabled = false
 [[procedure.config.stage]]
-name = "Deploy own apps"
+name = "Deploy first-party apps"
 executions = [
-  # Own apps only, by exact name, separated by commas. An empty pattern matches no stacks.
+  # First-party apps only, by exact name, separated by commas. An empty pattern matches no stacks.
   # Each deploy pulls the repo and images, and only recreates containers that changed (see docs/DECISIONS.md).
   { execution.type = "BatchDeployStack", execution.params.pattern = "", execution.params.auto_pull = true },
 ]

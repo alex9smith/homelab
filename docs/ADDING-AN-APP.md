@@ -99,7 +99,7 @@ If the repo is private, also check that the GitHub token on Komodo's git account
 
 1. In Komodo, under Settings > Variables, create each secret the app needs, named `<APP>_<KEY>`, such as `MY_APP_DB_PASSWORD`, and fill in its value. Mark them as secret. Never put their values in this repo. [Each app's variables](SETUP.md#each-apps-variables) in SETUP.md shows the pattern and where each is referenced. For the app's URL, use `https://my-app.[[DOMAIN]]` in the environment, never the domain itself.
 2. Copy `komodo/apps/example-own-app.toml` to `komodo/apps/my-app.toml`, uncomment the Stack, change the names, and remove the settings the app doesn't need.
-3. In `komodo/procedures.toml`, add the stack name to the pattern in `cd-poll`, such as `"my-app, other-app"`. When adding a first-party app for the first time, also set `schedule_enabled = true`.
+3. In `komodo/procedures.toml`, add the stack name to the pattern in `cd-poll`, such as `"my-app, other-app"`. If this is the only first-party app so far, also set `schedule_enabled = true`.
 4. In `terraform/cloudflare/variables.tf`, add the name to the reserved list in `existing_subdomains` and to its error message. This stops it being given a Bypass application, which would make the app public. You don't need to run Terraform.
 5. Commit and push. Once the checks pass, `homelab-deploy` runs the sync, which deploys the app. Check that its stack is healthy in Komodo.
 

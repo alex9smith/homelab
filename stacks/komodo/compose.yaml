@@ -54,7 +54,7 @@ services:
       KOMODO_FIRST_SERVER_NAME: home
       # The Resource Sync deletes anything that isn't in komodo/, so don't create the default procedures.
       KOMODO_DISABLE_INIT_RESOURCES: "true"
-      # Komodo keeps every Update forever by default, and cd-poll adds one per own app every 5 minutes.
+      # Komodo keeps every Update forever by default, and cd-poll adds one per first-party app every 5 minutes.
       # 30 days matches Loki's log retention. The latest run of each Procedure, Build, Repo and Action is always kept.
       KOMODO_KEEP_UPDATES_FOR_DAYS: "30"
       # Otherwise any user, including homelab-ci, could create a resource and get Write and Execute on it.
