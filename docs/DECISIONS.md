@@ -57,7 +57,7 @@ Komodo Core logs the actions it receives through its UI and API, including deplo
 
 ## 2026-12-20: Cloudflare is set up with Terraform
 
-The plan had these as dashboard steps. `terraform/cloudflare/` now creates the same Access applications, service token, tunnel and wildcard DNS record, in an order that puts Access in place first. The CI application covers `/execute` and `/read` on Komodo's hostname, as described above. State stays on the machine that runs it, because it contains secrets and this repo is public. CI doesn't run Terraform.
+The plan had these as dashboard steps. `terraform/cloudflare/` now creates the same Access applications, service token, tunnel and wildcard DNS record, in an order that puts Access in place first. The CI application covers `/execute` and `/read` on Komodo's hostname, as described above. State stays on the machine that runs it, because it contains secrets and this repo is public. CI validates the files, but never plans or applies.
 
 Choosing a Zero Trust team name and creating the API token are still done in the dashboard. Existing DNS records aren't in Terraform, so it can't change them.
 
@@ -117,7 +117,7 @@ Tags of `ghcr.io/ferretdb/postgres-documentdb` look like `17-0.107.0-ferretdb-2.
 
 ## 2026-12-21: Renovate never automerges the Cloudflare Terraform provider
 
-Renovate also finds the provider version in `terraform/cloudflare/`. CI doesn't run Terraform, so an automerged bump would change the repo without changing Cloudflare, and the next manual apply would pick it up untested. Updates from the `terraform` manager always open a pull request, and the owner applies them by hand, as SETUP.md describes.
+Renovate also finds the provider version in `terraform/cloudflare/`. CI validates the Terraform files but never plans or applies, so an automerged bump would change the repo without changing Cloudflare, and the next manual apply would pick it up untested. Updates from the `terraform` manager always open a pull request, and the owner applies them by hand, as SETUP.md describes.
 
 ## 2026-12-21: nginx starts on 1.29.8
 
@@ -229,8 +229,17 @@ Adding an app means editing about six files, and a forgotten one can go unnotice
 
 - **An exact version** starts with three numbers, with an optional `v` or a leading major such as FerretDB's `17-`. `postgres` needs only two, because its releases have two. Anything else, including an image whose versions look different, is pinned by digest. A tag such as `traefik:v3.8` fails, because it moves to new patch versions.
 - **Images can't use variables,** because Renovate couldn't update them and a dummy value could hide a moving tag. `build` isn't allowed either, because nothing checks or updates the images it builds from.
-- **`extends` and `include` aren't allowed,** because the script and Renovate only read the compose files themselves. Nor are variables called `HOME`, `PATH` or `DOCKER_CONFIG`, which the docker command needs from the caller, so their real values could end up in a message.
+- **`extends` and `include` aren't allowed,** because the script and Renovate only read the compose files themselves. The script looks for those words as keys anywhere in the file, so an inline config or script that contains one has to go in its own file. Nor are variables called `HOME`, `PATH` or `DOCKER_CONFIG`, which the docker command needs from the caller, so their real values could end up in a message.
 - **The Docker socket** can only be mounted by `periphery` and `socket-proxy`, which are named in the script. Mounting a folder that contains it, such as `/var/run`, fails for every service. So do `volumes_from` and joining another container with `container:`, which can pass the socket on. `service:` is allowed, because that service is in the same file and follows the same rules. Core stacks have no other exceptions.
 - **`restart: unless-stopped`** is required in `stacks/`, except on a service that another one waits for with `condition: service_completed_successfully`, such as a migration. That is how Compose marks a service that runs once.
-- **Host paths and `networks`** are only limited for apps. Core stacks and jobs have reasons to use others. Host paths of the `komodo` stack are only known on the server, so the check can't see them.
+- **Every Stack needs `repo`,** and can't use `file_contents`, `files_on_host` or `linked_repo`, which would leave its compose file unchecked.
+- **Host paths, `networks` and joining a network with `network_mode`** are only limited for apps. Core stacks and jobs have reasons to use others. Host paths of the `komodo` stack are only known on the server, so the check can't see them.
 - **Not checked:** first-party apps' compose files, which are in other repos, and rarer ways to reach the server, such as `devices`, `security_opt`, privileged lifecycle hooks (`post_start` and `pre_stop`), and files given through `configs` and `secrets`. External volumes aren't looked into, and nor is what a job or core stack mounts, apart from the socket. The script doesn't check that a job has only one service, or that an app has a healthcheck.
+
+## 2026-12-22: CI lints the workflow, the Terraform files and all the YAML
+
+- **Terraform** is initialised with `-backend=false`, validated and checked for formatting. CI has no Cloudflare token and no state, so it can't plan or apply. This works with or without a committed `.terraform.lock.hcl`.
+- **actionlint, zizmor and Terraform run from images** in `uses: docker://` steps, pinned by version and digest. Renovate already updates those, but not versions written in a script. The updates are merged by hand, like the actions. zizmor's image is on GHCR, which gives Renovate no release dates, so it has `minimumReleaseAge` set to `0 days`.
+- **actionlint 1.7.12 doesn't know** the `ubuntu-26.04` runner or `queue` in `concurrency`. `.github/actionlint.yaml` allows those two and nothing else. zizmor runs with `--offline`, so it needs no GitHub token.
+- **yamllint checks every YAML file** with `--strict`. `.yamllint` allows one space before an inline comment, which is how Prettier and Renovate write them. The `truthy` rule is only turned off for the workflow's `on:` line.
+- **Dashboards** have to be valid JSON with a unique `uid`. They and the alert rules can only refer to datasources in this repo. This is in `scripts/check-config.py`.

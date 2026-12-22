@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Fails if the files that have to change together, such as when adding an app, disagree, or if a compose file
-breaks the rules in docs/ADDING-AN-APP.md.
+"""Fails if the files that have to change together, such as when adding an app, disagree, if a compose file
+breaks the rules in docs/ADDING-AN-APP.md, or if a Grafana dashboard is broken.
 
 Runs in CI. Run it locally with Python 3.11 or newer and Docker Compose. It only reads the repo.
 It never prints a value from your own environment or a .env file.
@@ -18,6 +18,7 @@ ROUTES = "stacks/ingress/traefik/dynamic"
 TERRAFORM = "terraform/cloudflare/variables.tf"
 SETUP = "docs/SETUP.md"
 PROCEDURES = "komodo/procedures.toml"
+PROVISIONING = "stacks/observability/grafana/provisioning"
 KOMODO_ENV = ["stacks/komodo/core.env.example", "stacks/komodo/periphery.env.example"]
 
 SOCKET = "/var/run/docker.sock"
@@ -119,6 +120,19 @@ def pinned(image):
     return bool(re.match(r"\d+\.\d+" if name == "postgres" else r"(\d+-)?v?\d+\.\d+\.\d+", tag))
 
 
+def datasources(value):
+    """Every datasource uid that a dashboard refers to."""
+    if isinstance(value, dict):
+        source = value.get("datasource")
+        if source:
+            # Old dashboards give only a name.
+            yield source.get("uid") if isinstance(source, dict) else source
+        value = list(value.values())
+    if isinstance(value, list):
+        for item in value:
+            yield from datasources(item)
+
+
 def host_path(config, mount):
     """The path on the server that a mount gives a container, or None if it is an ordinary volume."""
     source = mount.get("source")
@@ -150,9 +164,18 @@ for path in sorted(files):
 stacks = resources["stack"]
 # This repo is the one the sync reads.
 this_repo = resources["resource_sync"]["homelab"]["config"]["repo"]
-own = {name for name, stack in stacks.items() if stack["config"].get("repo") == this_repo}
-jobs = {name for name in stacks if name.startswith("job-")}
-first_party = set(stacks) - own - jobs
+# Stacks that don't take their compose file from repo. They are reported here and left out of everything below.
+unchecked = set()
+for name, stack in sorted(stacks.items()):
+    # Komodo uses the first of files_on_host, linked_repo, repo and file_contents that is set.
+    other_sources = [key for key in ("files_on_host", "linked_repo", "file_contents") if stack["config"].get(key)]
+    if other_sources or not stack["config"].get("repo"):
+        unchecked.add(name)
+        remove = f"remove {listed(other_sources)}, and " if other_sources else ""
+        fail(stack["file"], f"Stack {name}: {remove}set repo to the repo that has its compose file, so that its rules are checked")
+own = {name for name, stack in stacks.items() if stack["config"].get("repo") == this_repo} - unchecked
+jobs = {name for name in stacks if name.startswith("job-")} - unchecked
+first_party = set(stacks) - own - jobs - unchecked
 apps = first_party | {
     name for name in own if any(path.startswith("stacks/apps/") for path in compose_paths(stacks[name]["config"]))
 }
@@ -191,16 +214,22 @@ for name in sorted(own):
     else:
         supplied, source, place = env_values(config.get("environment", "")), file, f"the environment of Stack {name}"
     # These would let Compose fill in the caller's own values, or read files that aren't checked here.
+    # Comments count for own_values on purpose, because without_comments also cuts strings that contain " #".
     raw = "\n".join(Path(path).read_text(encoding="utf-8") for path in paths)
     own_values = set(re.findall(r"\$\$|\$\{?(%s)\b" % "|".join(DOCKER_ENV), raw)) - {""}
+    # Matched anywhere in the file, because YAML has many ways to write a key. That includes text such as a script.
     other_files = set(re.findall(r"(?<![\w.-])(extends|include)[\"']?\s*:", "\n".join(map(without_comments, paths))))
     if own_values:
         fail(paths[0], f"Rename the variable {listed(own_values)}, because the docker command uses that name itself")
     if other_files:
-        fail(paths[0], f"Remove {listed(other_files)}, and write the services out in full. Files it adds aren't checked")
+        fail(
+            paths[0],
+            f"Remove {listed(other_files)}, and write the services out in full. Files it adds aren't checked. If it is "
+            "only text, such as in a script or an inline config, move that to its own file",
+        )
     if not own_values and not other_files:
         configs[name] = compose_config(name, paths, required, supplied)
-    for variable in sorted(required - set(supplied)):
+    for variable in sorted(required - set(supplied) - own_values):
         fail(source, f"Add {variable} to {place}. {listed(paths)} needs it and gives it no default")
     # Compose reads COMPOSE_* itself, and a service with env_file can get any variable from Komodo's env file.
     if not any("env_file" in Path(path).read_text(encoding="utf-8") for path in paths):
@@ -208,7 +237,8 @@ for name in sorted(own):
             if not variable.startswith("COMPOSE_"):
                 fail(source, f"Remove {variable} from {place}, or use it. {listed(paths)} doesn't")
 
-for path in sorted(files.difference(*compose_files.values())):
+unchecked_files = {path for name in unchecked for path in compose_paths(stacks[name]["config"])}
+for path in sorted(files.difference(unchecked_files, *compose_files.values())):
     if re.match(r"(stacks|jobs)/", path) and re.fullmatch(r"(docker-)?compose(\..+)?\.ya?ml", basename(path)):
         fail(path, "No Stack in komodo/ has this file in its run_directory and file_paths. Add one, or delete the file")
 
@@ -216,7 +246,10 @@ for path in sorted(files.difference(*compose_files.values())):
 for name, config in configs.items():
     directory, compose_file = normpath(stacks[name]["config"].get("run_directory", "")), compose_files[name][0]
     text = "\n".join(map(without_comments, compose_files[name]))
-    variable_images = re.findall(r"(?<![\w.-])image[\"']?\s*:\s*[\"']?([^\s,\"'}]*\$[^\s\"']*)", text)
+    # $$ is an escaped $, not a variable, such as in a shell command that prints "image: $$NAME".
+    variable_images = re.findall(
+        r"(?<![\w.-])image[\"']?\s*:\s*[\"']?((?:[^\s,\"'}$]|\$\$)*\$(?!\$)[^\s\"']*)", text
+    )
     for image in variable_images:
         fail(compose_file, f"Write the image {image} without variables, so that its version can be checked and updated")
     services = config.get("services", {})
@@ -243,6 +276,9 @@ for name, config in configs.items():
         for key in ("network_mode", "pid", "ipc", "uts", "userns_mode", "cgroup"):
             if re.match("host$|container:", settings.get(key) or ""):
                 broken(f"remove {key}: {settings[key]}. It takes away the container's isolation from the server or from another stack")
+        mode = settings.get("network_mode") or "none"
+        if name in apps and not re.match("(none|host)$|service:|container:", mode):
+            broken(f"remove network_mode: {mode}. Traefik finds an app by its default network, {name}_default")
         if settings.get("volumes_from"):
             broken("remove volumes_from, which can pass on the Docker socket. List the volumes it needs instead")
 
@@ -297,7 +333,7 @@ for procedure, expected, meaning in [
         for execution in stage["executions"]
         for name in re.split(r"[,\n]", execution["execution"]["params"].get("pattern", ""))
         if name.strip()
-    }
+    } - unchecked
     if expected - pattern:
         fail(PROCEDURES, f"Add {listed(expected - pattern)} to the pattern in {procedure}, which has {meaning}")
     if pattern - expected:
@@ -306,12 +342,14 @@ for procedure, expected, meaning in [
         scheduled = resources["procedure"][procedure]["config"]["schedule_enabled"]
         if expected and not scheduled:
             fail(PROCEDURES, "Set schedule_enabled = true in cd-poll, or first-party apps won't be deployed")
-        if scheduled and not first_party:
+        if scheduled and not first_party and not unchecked:
             fail(PROCEDURES, "Set schedule_enabled = false in cd-poll, because there are no first-party apps")
 
 # 4. Routes. An app's own route is added after its Stack and removed before it, so an app needs no route here.
 reserved = {name: TERRAFORM for name in apps}
 traefik = networks(configs["ingress"], "traefik") if configs.get("ingress") else set()
+# Stacks whose compose file couldn't be read or checked, which has already been reported.
+unread = tuple(f"{name}-" for name in own | unchecked if not configs.get(name))
 containers = {
     f"{name}-{service}-1": networks(config, service) for name, config in configs.items() for service in config.get("services", {})
 }
@@ -328,12 +366,16 @@ for path in sorted(files):
         fail(path, f'It has no rule for its own name. Expected Host(`{route}.{{{{ env "DOMAIN" }}}}`)')
     for container in re.findall(r"""\burl\s*[:=]\s*["']?\w+://([^:/\s"']+)""", text):
         joined = containers.get(container)
+        if joined is None and container.startswith(unread):
+            continue
         if joined is None:
             # A first-party app's services aren't in this repo.
             joined = {f"{name}_default" for name in first_party if re.fullmatch(f"{re.escape(name)}-.+-1", container)}
-        if not joined:
-            fail(path, f"{container} isn't a container of any Stack. Its name should be <stack>-<service>-1")
-        elif traefik and not joined & traefik:
+            if not joined:
+                fail(path, f"{container} isn't a container of any Stack. Its name should be <stack>-<service>-1")
+        elif not joined:
+            fail(path, f"Traefik can't reach {container}, because its network_mode keeps it off every network")
+        if joined and traefik and not joined & traefik:
             fail("stacks/ingress/compose.yaml", f"Add {listed(joined)} to traefik's networks, or it can't reach {container}")
 for network in sorted(traefik):
     if network.endswith("_default") and network.removesuffix("_default") not in stacks:
@@ -355,7 +397,7 @@ else:
 # 5. Komodo variables. An app's own are named <APP>_<KEY>, and aren't in the table.
 table = Path(SETUP).read_text(encoding="utf-8").partition("### Platform variables\n")[2].partition("\n#")[0]
 documented = set(re.findall(r"^\| `(\w+)`", table, re.M))
-prefixes = tuple(name.upper().replace("-", "_") + "_" for name in apps)
+prefixes = tuple(name.upper().replace("-", "_") + "_" for name in apps | unchecked)
 undocumented = {}
 for items in resources.values():
     for item in items.values():
@@ -366,6 +408,40 @@ for items in resources.values():
 for variable, file in sorted(undocumented.items()):
     fail(file, f"Add {variable} to the platform variables table in {SETUP}, or name it <APP>_<KEY> if it belongs to an app")
 
+# 6. Grafana's dashboards and alert rules, which only refer to datasources in this repo.
+provisioned = {
+    uid
+    for path in files
+    if path.startswith(f"{PROVISIONING}/datasources/")
+    for uid in re.findall(r"(?m)^[ \t-]*uid:\s*[\"']?([\w-]+)", without_comments(path))
+}
+# Grafana's own. __expr__, or -100 in old files, is for expressions.
+provisioned |= {"__expr__", "-100", "grafana", "-- Grafana --", "-- Mixed --", "-- Dashboard --"}
+dashboards = {}
+for path in sorted(files):
+    if path.startswith(f"{PROVISIONING}/alerting/"):
+        used = set(re.findall(r"datasourceUid:\s*[\"']?([\w-]+)", without_comments(path)))
+    elif path.startswith(f"{PROVISIONING}/dashboards/") and path.endswith(".json"):
+        try:
+            # Python accepts NaN and Infinity, which aren't JSON. int raises a ValueError for them.
+            dashboard = json.loads(Path(path).read_text(encoding="utf-8"), parse_constant=int)
+        except ValueError as error:
+            fail(path, f"It isn't valid JSON: {error}")
+            continue
+        uid = dashboard.get("uid") if isinstance(dashboard, dict) else None
+        if not uid:
+            fail(path, "Give the dashboard a uid, or its address changes whenever Grafana's data is lost")
+        elif uid in dashboards:
+            fail(path, f"Change the uid {uid}, which {dashboards[uid]} already has")
+        dashboards.setdefault(uid, path)
+        used = {str(uid) for uid in datasources(dashboard)}
+    else:
+        continue
+    # A dashboard can also let the viewer choose, with a variable.
+    unknown = {uid for uid in used - provisioned if not uid.startswith("$")}
+    if unknown:
+        fail(path, f"No datasource in {PROVISIONING}/datasources has the uid {listed(unknown)}")
+
 if not failed:
-    print("Everything agrees, and the compose files follow the rules")
+    print("Everything agrees, the compose files follow the rules, and the dashboards can be read")
 sys.exit(failed)

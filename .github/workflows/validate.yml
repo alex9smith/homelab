@@ -1,6 +1,6 @@
 name: validate
 
-on:
+on: # yamllint disable-line rule:truthy
   push:
   pull_request:
   # Redeploys main from the Actions tab.
@@ -23,6 +23,7 @@ jobs:
           while IFS= read -r file; do
             echo "Checking $file"
             # Give each variable without a default a dummy value: a path if its name looks like one, otherwise 1.
+            # shellcheck disable=SC2016 # These are patterns, not variables.
             { grep -oE '\$(\{[A-Za-z_][A-Za-z0-9_]*(\}|:?\?)|[A-Za-z_][A-Za-z0-9_]*)' "$file" || true; } |
               tr -d '${}:?' | sort -u |
               sed -E -e '/(ROOT|DIR|DIRECTORY|PATH|LOCATION)$/s|$|=/tmp/dummy|' -e '/=/!s|$|=1|' > "$RUNNER_TEMP/dummy.env"
@@ -46,9 +47,9 @@ jobs:
           sys.exit(failed)
           EOF
 
-      # Files that have to change together, such as when adding an app, and the rules for compose files.
+      # Files that have to change together, such as when adding an app, the rules for compose files, and the dashboards.
       # See docs/ADDING-AN-APP.md.
-      - name: Consistency between files and compose rules
+      - name: Consistency, compose rules and dashboards
         run: scripts/check-config.py
 
       # shellcheck comes with the runner image. --external-sources lets it read lib.sh where an app's script sources it.
@@ -57,16 +58,53 @@ jobs:
           shellcheck --version
           git ls-files -z 'scripts/*.sh' | xargs -0 --no-run-if-empty shellcheck --external-sources
 
-      - name: Traefik and Grafana YAML
-        run: |
-          failed=0
-          for dir in stacks/ingress/traefik stacks/observability/grafana/provisioning; do
-            if [ -d "$dir" ]; then yamllint --strict "$dir" || failed=1; fi
-          done
-          exit "$failed"
+      # yamllint comes with the runner image too.
+      - name: YAML
+        run: git ls-files -z '*.yml' '*.yaml' .yamllint | xargs -0 yamllint --strict
 
       - name: Public guard
         run: scripts/public-guard.sh
+
+  # The tools here and in the terraform job run from images, because Renovate updates images in "uses" lines.
+  workflows:
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Its settings are in .github/actionlint.yaml.
+      - name: actionlint
+        uses: docker://rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667
+
+      - name: zizmor
+        uses: docker://ghcr.io/zizmorcore/zizmor:1.33.1@sha256:ecd3ffe6158de1322e05a044ed43749bee12b1dccb7e1a7859bc6ac4b2a1c516
+        with:
+          args: --offline .
+
+  # Only checks the files. It has no credentials or state, so it can't plan or apply. That is done by hand.
+  terraform:
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Downloads the provider, which validate needs. Uses .terraform.lock.hcl if it has been committed.
+      - name: Init
+        uses: docker://hashicorp/terraform:1.17.3@sha256:6d6999dfef9c3b8c2e2b34bd13cd8c5f856b17565933d505c62add4893891a0f
+        with:
+          args: -chdir=terraform/cloudflare init -backend=false -input=false
+
+      - name: Validate
+        uses: docker://hashicorp/terraform:1.17.3@sha256:6d6999dfef9c3b8c2e2b34bd13cd8c5f856b17565933d505c62add4893891a0f
+        with:
+          args: -chdir=terraform/cloudflare validate
+
+      - name: Format
+        uses: docker://hashicorp/terraform:1.17.3@sha256:6d6999dfef9c3b8c2e2b34bd13cd8c5f856b17565933d505c62add4893891a0f
+        with:
+          args: -chdir=terraform/cloudflare fmt -check -diff
 
   renovate:
     runs-on: ubuntu-26.04
@@ -103,7 +141,7 @@ jobs:
   # Runs the homelab-deploy Procedure in Komodo once every check has passed on main, and waits for it to finish.
   # Pull requests never deploy.
   deploy:
-    needs: [config, renovate, gitleaks]
+    needs: [config, workflows, terraform, renovate, gitleaks]
     if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-26.04
     environment: production

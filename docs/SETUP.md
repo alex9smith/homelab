@@ -54,13 +54,15 @@ The hook blocks every commit until `.public-guard` exists. It reports matches by
 
 ## Checking changes locally
 
-`scripts/check-config.py` fails when files that have to change together disagree, such as a config file missing from `config_files`, an app missing from the `homelab-deploy` or `cd-poll` pattern or from the reserved subdomains, or a variable that a compose file needs and its Stack doesn't set. It also fails when a compose file breaks the rules in [ADDING-AN-APP.md](ADDING-AN-APP.md), such as a published port, an image without an exact version, or a Docker socket mount. CI runs it on every push and pull request. To run it before you push, you need Python 3.11 or newer and Docker Compose:
+`scripts/check-config.py` fails when files that have to change together disagree, such as a config file missing from `config_files`, an app missing from the `homelab-deploy` or `cd-poll` pattern or from the reserved subdomains, or a variable that a compose file needs and its Stack doesn't set. It also fails when a compose file breaks the rules in [ADDING-AN-APP.md](ADDING-AN-APP.md), such as a published port, an image without an exact version, or a Docker socket mount, or when a Grafana dashboard isn't valid JSON or refers to a datasource that isn't in this repo. CI runs it on every push and pull request. To run it before you push, you need Python 3.11 or newer and Docker Compose:
 
 ```sh
 python3 scripts/check-config.py
 ```
 
 It only reads the repo, includes files you haven't committed yet, and never prints a value from your own environment or a `.env` file.
+
+CI also lints every YAML file, the shell scripts and the workflow, and checks the Terraform files without credentials. The commands are in `.github/workflows/validate.yml`. If `terraform fmt -check` fails, run `terraform fmt` in `terraform/cloudflare/`.
 
 ## Setting up Cloudflare
 
@@ -265,10 +267,10 @@ Do this once, after [setting up Komodo](#setting-up-komodo):
 5. In the Actions tab, run the `validate` workflow on `main`. Its `deploy` job passes, and in Komodo, `homelab-deploy` has a new run by `homelab-ci` that finished without errors.
 6. Install the [Renovate GitHub app](https://github.com/apps/renovate), and give it access to this repo only. It reads `renovate.json` and opens a Dependency Dashboard issue that lists the updates it has found.
 
-Renovate merges minor, patch and digest updates, and every cloudflared update, between 02:00 and 06:00, once the version is at least a day old and the checks pass on its branch. It opens a pull request instead for major updates, and for Komodo, FerretDB, the `keinos/sqlite3` image that SQLite backups use, the Cloudflare Terraform provider and the GitHub Actions in `.github/workflows/`. As well as the compose files, it updates the images pinned by tag and digest in `scripts/backup/lib.sh` and in the commands in this file and `docs/RESTORE.md`. Merging a pull request deploys the update, except for:
+Renovate merges minor, patch and digest updates, and every cloudflared update, between 02:00 and 06:00, once the version is at least a day old and the checks pass on its branch. It opens a pull request instead for major updates, and for Komodo, FerretDB, the `keinos/sqlite3` image that SQLite backups use, the Cloudflare Terraform provider, and the GitHub Actions and tool images in `.github/workflows/`. As well as the compose files, it updates the images pinned by tag and digest in `scripts/backup/lib.sh` and in the commands in this file and `docs/RESTORE.md`. Merging a pull request deploys the update, except for:
 
 - Komodo and FerretDB, which you apply as in [Updating Komodo](#updating-komodo).
-- The Terraform provider, because CI doesn't run Terraform. Pull the merged change, then run `terraform init -upgrade` and `terraform apply` in `terraform/cloudflare/`. Commit `.terraform.lock.hcl` if it changed.
+- The Terraform provider, because CI validates the Terraform files but never applies them. Pull the merged change, then run `terraform init -upgrade` and `terraform apply` in `terraform/cloudflare/`. Commit `.terraform.lock.hcl` if it changed.
 
 When the API key or the Access service token expires, the `deploy` job fails until you replace its secret. Both last a year, so set a reminder to renew them: the service token as in [setting up Cloudflare](#setting-up-cloudflare), and the key by creating a new one on `homelab-ci` and replacing `KOMODO_API_KEY` and `KOMODO_API_SECRET`.
 

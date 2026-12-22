@@ -3,3 +3,6 @@ extends: default
 rules:
   document-start: disable
   line-length: disable
+  # One space before an inline comment, as Prettier and Renovate write them.
+  comments:
+    min-spaces-from-content: 1

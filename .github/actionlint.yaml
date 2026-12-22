@@ -1,0 +1,8 @@
+# actionlint 1.7.12 is older than these two things in validate.yml. Remove each one once actionlint knows it.
+self-hosted-runner:
+  labels:
+    - ubuntu-26.04
+paths:
+  .github/workflows/validate.yml:
+    ignore:
+      - '^unexpected key "queue" for "concurrency" section'

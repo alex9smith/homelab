@@ -27,10 +27,10 @@ services:
     networks:
       - ingress
 
+# The komodo stack creates ingress. The others are apps' default networks, created by their own stacks. Add one only once
+# its app is running (see docs/ADDING-AN-APP.md).
 networks:
-  # Created by the komodo stack.
   ingress:
     external: true
-  # Apps' default networks, created by their own stacks. Add one only once its app is running (see docs/ADDING-AN-APP.md).
   nginx_default:
     external: true
