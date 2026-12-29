@@ -61,15 +61,16 @@
       "matchPackageNames": ["ghcr.io/linkwarden/linkwarden"],
       "automerge": false,
       "minimumReleaseAge": "0 days",
-      "prBodyNotes": ["Check which Postgres major and Meilisearch version Linkwarden's docker-compose.yml uses at this release."]
+      "prBodyNotes": [
+        "Before merging, compare the Postgres major and Meilisearch version in Linkwarden's docker-compose.yml at this release with `stacks/apps/linkwarden/compose.yaml`. Renovate doesn't offer either.",
+        "If Meilisearch's version is different, change it in this pull request too, and merge it as part of rebuilding the index, as described under \"Linkwarden's search index\" in docs/RESTORE.md. If the Postgres major is different, the database needs a dump and restore."
+      ]
     },
     {
-      "description": ["Meilisearch can't open an index made by another minor version, so its updates are merged by hand, with the index rebuilt."],
+      "description": ["Meilisearch stays on the version in Linkwarden's docker-compose.yml, so its updates aren't offered. Linkwarden's pull requests say to check it."],
       "matchPackageNames": ["getmeili/meilisearch"],
-      "automerge": false,
-      "prBodyNotes": [
-        "Only merge this once Linkwarden's docker-compose.yml uses this version. If the minor or major version changes, Meilisearch won't start on the old index: rebuild it as described under \"Linkwarden's search index\" in docs/RESTORE.md."
-      ]
+      "matchFileNames": ["stacks/apps/linkwarden/**"],
+      "enabled": false
     },
     {
       "description": ["A new Postgres major can't open the old data. It needs a dump and restore, so it isn't offered. Minor updates merge as usual."],

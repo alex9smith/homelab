@@ -173,7 +173,7 @@ Linkwarden's Meilisearch index isn't backed up, because the app rebuilds it from
    sudo mv /srv/data/linkwarden/meilisearch /srv/data/linkwarden/meilisearch.before-rebuild
    ```
 
-3. Start the stack in Komodo. If you are changing Meilisearch's version, merge the update instead, which deploys it.
+3. Start the stack in Komodo. If you are changing Meilisearch's version, merge the pull request that changes it instead, which deploys it. That is normally a Linkwarden update, because Renovate doesn't offer Meilisearch's own.
 4. Once the stack is healthy, clear the marks. Linkwarden then indexes 50 links about every 10 seconds, and logs how many are left:
 
    ```sh
