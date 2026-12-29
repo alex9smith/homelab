@@ -222,26 +222,29 @@ This restores last night's Postgres dump of Komodo's database into a throwaway c
    d=$(mktemp -d)
    ```
 
-2. Start a throwaway Postgres from the image Komodo's Postgres runs on, which has the DocumentDB extension the dump needs. On a new data directory, the image's setup scripts would create the extension, and the roles and tables that come with it, before the restore. The dump creates those itself, so the setup scripts are replaced with an empty folder, and the libraries they would load are passed as options. The server then starts as empty as the dump expects. Its data is an anonymous volume, removed in step 6.
+2. Start a throwaway Postgres from the image Komodo's Postgres runs on, which has the DocumentDB extension the dump needs. On a new data directory, the image's setup scripts would create the extension, and the roles and tables that come with it, before the restore. The dump creates those itself, so the setup scripts are replaced with an empty folder, and the libraries they would load are passed as options. The server then starts as empty as the dump expects, apart from the `komodo` role. Its data is an anonymous volume, removed in step 6.
+
+   The throwaway's own user has to be `komodo`, as in Komodo's Postgres. The dump grants DocumentDB's roles as `komodo`, which only works if `komodo` is the user the server was created with.
 
    ```sh
    image=$(sudo docker inspect --format '{{.Config.Image}}' komodo-postgres-1)
    sudo docker run -d --name restore-test --network none \
+     -e POSTGRES_USER=komodo -e POSTGRES_DB=postgres \
      -e POSTGRES_HOST_AUTH_METHOD=trust \
      --tmpfs /docker-entrypoint-initdb.d \
      "$image" \
      postgres -c shared_preload_libraries=pg_cron,pg_documentdb_core,pg_documentdb -c cron.database_name=postgres
-   until sudo docker exec restore-test pg_isready -h 127.0.0.1 -U postgres -q; do sleep 2; done
+   until sudo docker exec restore-test pg_isready -h 127.0.0.1 -U komodo -q; do sleep 2; done
    ```
 
-3. Restore the dump. `ON_ERROR_STOP` stops at the first error and exits non-zero, so a restore that finishes had no errors. The throwaway's own user is `postgres`, which isn't in the dump, so it doesn't clash.
+3. Restore the dump. `ON_ERROR_STOP` stops at the first error and exits non-zero, so a restore that finishes had no errors.
 
-   The `awk` leaves out the dump's rows for pg_cron's `cron.job` and `cron.job_run_details` tables. When the restore creates the DocumentDB extension, the extension schedules its own pg_cron jobs, so rows with the same IDs already exist, and pg_cron starts running them. The jobs it schedules are the same ones the dump lists.
+   The `awk` leaves out the dump's `CREATE ROLE komodo;` line, because that role already exists. It also leaves out the dump's rows for pg_cron's `cron.job` and `cron.job_run_details` tables. When the restore creates the DocumentDB extension, the extension schedules its own pg_cron jobs, so rows with the same IDs already exist, and pg_cron starts running them. The jobs it schedules are the same ones the dump lists.
 
    ```sh
    sudo gunzip -c "$dump" |
-     awk '/^COPY cron\.(job|job_run_details) /{s=1} s&&/^\\\.$/{s=0;next} !s' |
-     sudo docker exec -i restore-test psql -U postgres -d postgres -q -v ON_ERROR_STOP=1 >/dev/null && echo "Restored without errors"
+     awk '/^CREATE ROLE komodo;$/{next} /^COPY cron\.(job|job_run_details) /{s=1} s&&/^\\\.$/{s=0;next} !s' |
+     sudo docker exec -i restore-test psql -U komodo -d postgres -q -v ON_ERROR_STOP=1 >/dev/null && echo "Restored without errors"
    ```
 
    If it stops with an error instead, the test has failed. Keep the error message, and clean up as in step 6.
@@ -258,7 +261,7 @@ This restores last night's Postgres dump of Komodo's database into a throwaway c
      AND NOT EXISTS (SELECT 1 FROM pg_depend e WHERE e.classid = 'pg_class'::regclass AND e.objid = c.oid AND e.deptype = 'e')
    ORDER BY 1;
    EOF
-   sudo docker exec -i restore-test psql -U postgres -d postgres -At -F ' ' < "$d/count-rows.sql" > "$d/restored.txt"
+   sudo docker exec -i restore-test psql -U komodo -d postgres -At -F ' ' < "$d/count-rows.sql" > "$d/restored.txt"
    sudo docker exec -i komodo-postgres-1 sh -c 'psql -U "$POSTGRES_USER" -d postgres -At -F " "' < "$d/count-rows.sql" > "$d/live.txt"
    diff "$d/live.txt" "$d/restored.txt" && echo "Identical"
    cat "$d/restored.txt"
