@@ -1,0 +1,11 @@
+http:
+  routers:
+    recipe-manager:
+      rule: Host(`recipe-manager.{{ env "DOMAIN" }}`)
+      entryPoints: [web]
+      service: recipe-manager
+  services:
+    recipe-manager:
+      loadBalancer:
+        servers:
+          - url: http://recipe-manager-web-1:8080

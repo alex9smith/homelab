@@ -16,6 +16,7 @@ services:
       - nginx_default
       - linkwarden_default
       - bentopdf_default
+      - recipe-manager_default
     volumes:
       # Mount the directory, not the files: git replaces files when it pulls, which breaks file mounts.
       - ./traefik:/etc/traefik:ro
@@ -39,4 +40,6 @@ networks:
   linkwarden_default:
     external: true
   bentopdf_default:
+    external: true
+  recipe-manager_default:
     external: true
