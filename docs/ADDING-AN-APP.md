@@ -213,6 +213,8 @@ Copy the `nginx-request` Action and Procedure from `komodo/apps/nginx.toml`. The
 
 ### Running a container
 
+If the job runs a first-party app's own image, it doesn't need a stack of its own. Give the app's compose file a service with `profiles: [jobs]`, so deploys don't start it, and copy only the Procedure, with the app's stack and that service. `komodo/apps/recipe-manager.toml` is the example. For any other job:
+
 1. Write `jobs/<name>/compose.yaml`, with one service that does its work and exits. `jobs/hello/compose.yaml` is the example.
    - Pin the image to an exact version, as for apps. Renovate updates it. Images of first-party apps have no version tags, so pin those by digest, such as `ghcr.io/alex9smith/my-app:main@sha256:...`. They are on GHCR, so Renovate only offers their updates if you add the `packageRules` entry from [section 3](#3-add-a-third-party-app).
    - Don't set `restart` or publish ports.

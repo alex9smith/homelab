@@ -32,6 +32,8 @@ sudo gzip --test /srv/backups/<app>/<date>_<kind>.<ext>   # not for mongodb arch
 
 The scripts don't back up while restoring, so if a restore runs past 01:30, the night's backup of that app may fail and alert.
 
+For a first-party app, such as `recipe-manager`, `cd-poll` starts a stopped stack again within 5 minutes. Before restoring, keep it down as in "Stopping the app" under [Changing the app](ADDING-AN-APP.md#changing-the-app), and put its settings back afterwards.
+
 ## postgres
 
 `pg_dumpall` restores into a new, empty database server. Restoring over an existing one stops on objects that already exist.

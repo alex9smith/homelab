@@ -9,22 +9,22 @@ This repo is public. Secrets, the domain, email addresses, subdomains and other 
 - **Komodo** runs every stack, the scheduled jobs and the nightly backups. Its config is the TOML in `komodo/`, applied by a Resource Sync that also deletes anything in Komodo that isn't in those files.
 - **This repo deploys itself.** Every push to `main` runs the checks in `.github/workflows/validate.yml`. Once they pass, a `deploy` job asks Komodo to run the `homelab-deploy` Procedure, which runs the sync and redeploys whichever stacks changed. Pull requests never deploy.
 - **Renovate** keeps image versions current. Most minor and patch updates merge themselves between 02:00 and 06:00, once they're a day old. Most major updates, and images that need more care, come as pull requests to merge by hand. `renovate.json` says which images those are.
-- **First-party apps** keep their compose file in their own repo, and their CI pushes images to GHCR. Komodo's `cd-poll` Procedure checks every 5 minutes for new images and compose changes and deploys them. Its schedule is off until a first-party app is added.
+- **First-party apps** keep their compose file in their own repo, and their CI pushes images to GHCR. Komodo's `cd-poll` Procedure checks every 5 minutes for new images and compose changes and deploys them.
 - **Ingress:** one Cloudflare Tunnel sends every subdomain to Traefik, which routes by hostname. Cloudflare Access puts a login in front of every app, except those in `apps_without_access` in `terraform/cloudflare/variables.tf`, which have only their own. No ports are open on the router or the server.
 - **Logs and alerts:** Grafana Alloy sends every container's logs to Loki, which keeps them for 30 days, and Grafana has the dashboards. Alerts from Komodo and Grafana go to an ntfy topic.
 
 The stacks:
 
-| Stack           | Services                            | Deployed by                             |
-| --------------- | ----------------------------------- | --------------------------------------- |
-| `komodo`        | core, periphery, ferretdb, postgres | By hand, with `docker compose`          |
-| `ingress`       | cloudflared, traefik, whoami        | `homelab-deploy`                        |
-| `observability` | socket-proxy, alloy, loki, grafana  | `homelab-deploy`                        |
-| `nginx`         | web, an example third-party app     | `homelab-deploy`                        |
-| `linkwarden`    | linkwarden, postgres, meilisearch   | `homelab-deploy`                        |
-| `bentopdf`      | bentopdf                            | `homelab-deploy`                        |
-| `job-hello`     | hello, an example container job     | Never: its Procedure runs it once a day |
-| First-party app | As in its repo                      | `cd-poll`                               |
+| Stack            | Services                               | Deployed by                             |
+| ---------------- | -------------------------------------- | --------------------------------------- |
+| `komodo`         | core, periphery, ferretdb, postgres    | By hand, with `docker compose`          |
+| `ingress`        | cloudflared, traefik, whoami           | `homelab-deploy`                        |
+| `observability`  | socket-proxy, alloy, loki, grafana     | `homelab-deploy`                        |
+| `nginx`          | web, an example third-party app        | `homelab-deploy`                        |
+| `linkwarden`     | linkwarden, postgres, meilisearch      | `homelab-deploy`                        |
+| `bentopdf`       | bentopdf                               | `homelab-deploy`                        |
+| `job-hello`      | hello, an example container job        | Never: its Procedure runs it once a day |
+| `recipe-manager` | web, postgres, calendar-sync (its job) | `cd-poll`                               |
 
 ## Where things live
 

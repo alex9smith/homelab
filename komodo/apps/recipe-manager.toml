@@ -1,0 +1,55 @@
+# Recipe Manager, a first-party app with its compose file and image in its own repo. The image is public.
+# Its name is also in the cd-poll pattern in komodo/procedures.toml, which deploys new images and compose changes.
+[[stack]]
+name = "recipe-manager"
+deploy = true
+tags = ["own"]
+[stack.config]
+server = "home"
+git_provider = "github.com"
+git_account = "alex9smith"
+repo = "alex9smith/recipe-manager"
+branch = "main"
+file_paths = ["compose.yml"]
+webhook_enabled = false
+# To roll back, add a line such as: IMAGE_TAG = sha-1a2b3c4
+#
+# DB_PASSWORD goes into a URL, so make it with openssl rand -hex 32.
+# ACCESS_TEAM_DOMAIN is the Zero Trust team's hostname, ending in .cloudflareaccess.com, without https://.
+# ACCESS_AUD is the homelab Access application's AUD tag, from terraform output -raw homelab_access_aud. The app only
+# accepts Access tokens issued for it, and reads the user's email address from them.
+# OAUTH_CLIENT_ID and ALLOWED_USER_EMAILS (separated by commas) are for the Google sign-in in the app's frontend.
+# GOOGLE_CREDENTIALS_B64 is the JSON key of the service account that updates the calendar, in base64 on one line.
+# GOOGLE_CALENDAR_ID is the calendar that recipe-manager-calendar updates. It replaces every event in it.
+environment = """
+DATA_DIR = /srv/data/recipe-manager
+DB_PASSWORD = [[RECIPE_MANAGER_DB_PASSWORD]]
+ACCESS_TEAM_DOMAIN = [[RECIPE_MANAGER_ACCESS_TEAM_DOMAIN]]
+ACCESS_AUD = [[RECIPE_MANAGER_ACCESS_AUD]]
+OAUTH_CLIENT_ID = [[RECIPE_MANAGER_OAUTH_CLIENT_ID]]
+ALLOWED_USER_EMAILS = [[RECIPE_MANAGER_ALLOWED_USER_EMAILS]]
+GOOGLE_CREDENTIALS_B64 = [[RECIPE_MANAGER_GOOGLE_CREDENTIALS_B64]]
+GOOGLE_CALENDAR_ID = [[RECIPE_MANAGER_GOOGLE_CALENDAR_ID]]
+"""
+
+# Copies the plan to Google Calendar every night, with the calendar-sync service in the app's own stack. That service
+# is in the jobs profile, so deploys don't start it (see docs/DECISIONS.md).
+[[procedure]]
+name = "recipe-manager-calendar"
+[procedure.config]
+# Turn this on when the app replaces the old one. Until then, both would rewrite the same calendar.
+schedule_enabled = false
+schedule_format = "Cron"
+# 00:32 every day, before the nightly backups, and between two runs of cd-poll, which runs every 5 minutes and uses the
+# same clone of the app's repo.
+schedule = "0 32 0 * * *"
+schedule_timezone = "Europe/London"
+schedule_alert = false
+failure_alert = true
+webhook_enabled = false
+[[procedure.config.stage]]
+name = "Run"
+executions = [
+  # Fails, and so alerts, when the container exits with an error.
+  { execution.type = "RunStackService", execution.params.stack = "recipe-manager", execution.params.service = "calendar-sync", execution.params.no_tty = true },
+]

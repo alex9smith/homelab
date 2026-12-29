@@ -307,3 +307,13 @@ BentoPDF processes files in the browser and doesn't upload them, so its containe
 - **Timestamping a PDF shouldn't work here.** From its source and the image's `Content-Security-Policy`, the app's own headers block the timestamp servers on a self-hosted copy. This hasn't been tested.
 
 Its healthcheck writes to nginx's access log every 30 seconds, so it isn't in the silence alert's quiet pattern.
+
+## 2026-12-29: Recipe Manager, the first first-party app
+
+`cd-poll`'s schedule is now on, with `recipe-manager` in its pattern. The app has no login of its own on the server: it takes the user's email address from the token that Cloudflare Access adds to each request, after checking the token's signature, issuer and AUD tag. So it has to stay behind Access, and out of `apps_without_access`.
+
+- **The AUD tag is shared.** The app is covered by the wildcard `homelab` application, like most others, so its AUD tag is the same as theirs. A token issued for one of them is accepted by this app too. That is acceptable, because the same people can use them all. An app for fewer people would need its own Access application.
+- **The calendar job uses the app's own stack,** not a `job-*` stack with an image pinned by digest. `calendar-sync` is a service in the app's compose file, so it always runs the deployed version, with the same database and settings, and a rollback covers it too.
+- **Deploys don't start it,** because it is in the `jobs` profile. `docker compose run` starts a service that it names, even if its profile is off, and `RunStackService` uses that command, after pulling the repo.
+- **It doesn't make the stack unhealthy.** From Komodo v2.4.0's source, a deploy records only the services in `docker compose config`, which leaves out inactive profiles. A service that was never deployed is listed on the stack's page, but doesn't count towards its state. Until the first successful deploy, every service in the file counts. This hasn't been checked on the server.
+- **It runs at 00:32,** before the nightly backups, and between two runs of `cd-poll`. Komodo doesn't treat a stack as busy during a `RunStackService`, so it wouldn't refuse either one, but both pull the same clone of the app's repo.

@@ -91,7 +91,7 @@ In the Cloudflare dashboard:
 
 1. Open Zero Trust. If it asks, choose a team name and a plan. The Free plan is enough, but still asks for payment details.
 2. In Zero Trust > Integrations > Identity providers, check whether One-time PIN is listed.
-3. In DNS > Records, list the existing subdomains that are proxied (orange cloud). Terraform never changes their records, which take priority over its wildcard record. None may be called `komodo`, `grafana`, `traefik`, `whoami`, `nginx`, `linkwarden`, `links` or `bentopdf`. If there is already a record named `*`, stop and decide what to do with it, because `terraform apply` fails while it exists.
+3. In DNS > Records, list the existing subdomains that are proxied (orange cloud). Terraform never changes their records, which take priority over its wildcard record. None may be called `komodo`, `grafana`, `traefik`, `whoami`, `nginx`, `linkwarden`, `links`, `bentopdf` or `recipe-manager`. If there is already a record named `*`, stop and decide what to do with it, because `terraform apply` fails while it exists.
 4. Create an API token with a short expiry, limited to this account and domain:
 
    | Scope   | Permission                 | Access |
@@ -142,11 +142,12 @@ Then, in a clone of this repo:
 
 These commands print the values that later steps need. Run them in `terraform/cloudflare/` on the machine where you ran `terraform apply`:
 
-| Command                                  | Used for                                            |
-| ---------------------------------------- | --------------------------------------------------- |
-| `terraform output -raw tunnel_token`     | `TUNNEL_TOKEN` in Komodo                            |
-| `terraform output -raw ci_client_id`     | The deploy job in GitHub Actions and testing Access |
-| `terraform output -raw ci_client_secret` | The same                                            |
+| Command                                    | Used for                                            |
+| ------------------------------------------ | --------------------------------------------------- |
+| `terraform output -raw tunnel_token`       | `TUNNEL_TOKEN` in Komodo                            |
+| `terraform output -raw ci_client_id`       | The deploy job in GitHub Actions and testing Access |
+| `terraform output -raw ci_client_secret`   | The same                                            |
+| `terraform output -raw homelab_access_aud` | `RECIPE_MANAGER_ACCESS_AUD` in Komodo               |
 
 If you later delete an existing subdomain's DNS record, remove it from `existing_subdomains` and apply again. Otherwise, an app on this server that uses the same name would be public.
 
@@ -246,7 +247,7 @@ This is done by hand, once, after [setting up Cloudflare](#setting-up-cloudflare
     - In the Apps overview dashboard, the `App` dropdown lists every running stack, and choosing one shows its logs.
     - The Ingress and Platform dashboards show data. In Platform, the homelab CI and container job panels stay empty until those exist.
 
-14. Run the `cd-poll` Procedure. It finishes without errors, and does nothing until there is a first-party app.
+14. Run the `cd-poll` Procedure. It finishes without errors, and deploys `recipe-manager` again, which changes nothing unless its image or compose file has changed.
 
 After that, change Komodo resources in `komodo/`, not in the UI. The sync overwrites UI edits. Variables and secrets are the exception, and exist only in the Komodo UI.
 
@@ -445,7 +446,7 @@ Two Procedures back up the server every night, before Renovate's 02:00 to 06:00 
 | `komodo-database-backup` | 01:15 | Komodo's built-in backup of its own database, into a dated folder in `/srv/backups/komodo/`. Komodo keeps the newest 14                     |
 | `nightly-backups`        | 01:30 | Pulls this repo into the `homelab-scripts` Repo, whose on-pull command runs `scripts/backup/run-all.sh`. That runs every app's backup script |
 
-`run-all.sh` runs each script in `scripts/backup/` except `lib.sh`, as root in the Periphery container. Each writes `/srv/backups/<app>/<YYYY-MM-DD>_<kind>.<ext>`, and the newest 14 of each are kept. A dump that exits with an error, is empty or looks cut short counts as failed, and leaves no file. If any app fails, the Procedure fails. `linkwarden.sh` backs up Linkwarden's database and files. `komodo.sh` dumps Komodo's own Postgres to prove that the postgres backup works. That dump can't restore Komodo, which is restored from its own backup instead. [docs/RESTORE.md](RESTORE.md) says how to restore each kind, and Komodo.
+`run-all.sh` runs each script in `scripts/backup/` except `lib.sh`, as root in the Periphery container. Each writes `/srv/backups/<app>/<YYYY-MM-DD>_<kind>.<ext>`, and the newest 14 of each are kept. A dump that exits with an error, is empty or looks cut short counts as failed, and leaves no file. If any app fails, the Procedure fails. `linkwarden.sh` backs up Linkwarden's database and files, and `recipe-manager.sh` backs up Recipe Manager's database. `komodo.sh` dumps Komodo's own Postgres to prove that the postgres backup works. That dump can't restore Komodo, which is restored from its own backup instead. [docs/RESTORE.md](RESTORE.md) says how to restore each kind, and Komodo.
 
 Database passwords never pass through the scripts: each dump runs inside the database's container, with the credentials in that container's environment. The backups are readable by root only. Off-site copies aren't set up yet. `run-all.sh` shows where they would go.
 
@@ -487,20 +488,21 @@ While the variable is `true` or `empty`, the 01:30 run fails and alerts too. It 
 
 ## Scheduled jobs
 
-Jobs are Komodo Procedures with a schedule, in Europe/London time. A Procedure that fails sends an alert. There are two examples:
+Jobs are Komodo Procedures with a schedule, in Europe/London time. A Procedure that fails sends an alert. There are two examples, and one app's own job:
 
-| Procedure       | Defined in               | Runs                           | What it does                                                                                              |
-| --------------- | ------------------------ | ------------------------------ | --------------------------------------------------------------------------------------------------------- |
-| `nginx-request` | `komodo/apps/nginx.toml` | Every hour from 07:20 to 23:20 | Runs the `nginx-request` Action, which requests nginx's page through Traefik and fails if it doesn't load |
-| `job-hello`     | `komodo/procedures.toml` | 07:30 every day                | Runs `jobs/hello/compose.yaml` once in the `job-hello` stack, which prints a line and exits               |
+| Procedure                 | Defined in                        | Runs                                     | What it does                                                                                                                                                     |
+| ------------------------- | --------------------------------- | ---------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `nginx-request`           | `komodo/apps/nginx.toml`          | Every hour from 07:20 to 23:20           | Runs the `nginx-request` Action, which requests nginx's page through Traefik and fails if it doesn't load                                                        |
+| `job-hello`               | `komodo/procedures.toml`          | 07:30 every day                          | Runs `jobs/hello/compose.yaml` once in the `job-hello` stack, which prints a line and exits                                                                      |
+| `recipe-manager-calendar` | `komodo/apps/recipe-manager.toml` | 00:32 every day, once its schedule is on | Runs the `calendar-sync` service in the `recipe-manager` stack, which copies the plan to Google Calendar. Its schedule is off until the app replaces the old one |
 
-The HTTP job gets nginx's hostname from the `DOMAIN` variable created in [setting up Komodo](#setting-up-komodo), so neither job needs a new variable to run. Neither runs between 01:00 and 07:00, when the nightly backups and Renovate's automerge window run, and updates can restart stacks. The HTTP job tries 3 times, waiting 15 and then 30 seconds between tries, so a short restart doesn't alert.
+The HTTP job gets nginx's hostname from the `DOMAIN` variable created in [setting up Komodo](#setting-up-komodo), so neither example needs a new variable to run. No job runs between 01:00 and 07:00, when the nightly backups and Renovate's automerge window run, and updates can restart stacks. The HTTP job tries 3 times, waiting 15 and then 30 seconds between tries, so a short restart doesn't alert.
 
 To check them, open each Procedure in Komodo after its scheduled time. Its last run finished without errors, and `job-hello`'s run shows the container's output. That output is also in the Platform dashboard in Grafana, under the container job panels. `job-hello` shows as down between runs, which is expected: it is never deployed, and it doesn't send stack alerts.
 
 ### Testing the failure alert
 
-One variable makes both jobs fail, without changing this repo. Each job reads it at every run, and does its work as normal while it doesn't exist.
+One variable makes both examples fail, without changing this repo. Each job reads it at every run, and does its work as normal while it doesn't exist.
 
 1. In Komodo, under Settings > Variables, create `JOBS_FORCE_FAIL` with the value `true`. It doesn't need to be secret.
 2. Run the `nginx-request` and `job-hello` Procedures from their pages. Both fail, and their logs say they failed on purpose.
@@ -685,4 +687,5 @@ Acceptance checks:
 Later:
 
 - [ ] Protect `main` in each first-party app repo, as in [first-party app repos](#first-party-app-repos).
-- [ ] When a first-party app is first added: turn on `cd-poll`'s schedule, add the GHCR registry account if its images are private, and check A1 and A2.
+- [ ] Check A1 and A2 with `recipe-manager`, the first first-party app.
+- [ ] When a first-party app with private images is first added: add the GHCR registry account.
