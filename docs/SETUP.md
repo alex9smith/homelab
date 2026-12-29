@@ -85,7 +85,7 @@ CI also lints every YAML file, the shell scripts and the workflow, and checks th
 
 ## Setting up Cloudflare
 
-This is done once, before Komodo's first sync, because that sync starts the tunnel. Terraform in `terraform/cloudflare/` creates the Access applications, then the tunnel route and DNS record, so that Access protects everything before the tunnel serves it. Run it on your own machine, with Terraform 1.9 or newer.
+This is done once, before Komodo's first sync, because that sync starts the tunnel. Terraform in `terraform/cloudflare/` creates the Access applications, then the tunnel route and DNS record, so that the Access logins are in place before the tunnel serves anything. Apps in `apps_without_access` in `variables.tf` get no Access login, only their own (see [docs/DECISIONS.md](DECISIONS.md)). Run it on your own machine, with Terraform 1.9 or newer.
 
 In the Cloudflare dashboard:
 
@@ -222,6 +222,7 @@ This is done by hand, once, after [setting up Cloudflare](#setting-up-cloudflare
 12. Check ingress:
     - `https://whoami.<domain>` and `https://komodo.<domain>` load after an Access login. From now on, use that Komodo URL instead of the SSH tunnel.
     - `https://nginx.<domain>` shows nginx's welcome page after an Access login.
+    - `https://links.<domain>` shows Linkwarden's own login page, without an Access login. Nobody can sign up yet, including you. Either restore its database, or once [pushes deploy](#deploying-from-github), make the first account as in [Linkwarden's accounts](#linkwardens-accounts).
     - On that URL, Pull Images on the `ingress` stack works. This shows that Access lets Komodo's buttons through.
     - Every existing subdomain behaves as it did before.
     - This command returns a JSON error from Komodo, because it has no API key. It reads the two headers from the terminal, which keeps the secret out of the shell history.
@@ -569,8 +570,13 @@ The revert deploys like any other push. Renovate offers the same update again on
 
 Sign-ups are off, set by `NEXT_PUBLIC_DISABLE_REGISTRATION` in `stacks/apps/linkwarden/compose.yaml`. The first account made is the admin.
 
-- **To add another person,** log in as the admin, open the profile menu, then Server Administration, and click the + button. Fill in a display name, a username and a password, and click Create User. They log in with that username and password, and should change the password in their settings, because the admin knows it.
-- **On a rebuild without a backup to restore,** there is no admin, so the first account needs sign-ups on. Whoever signs up first becomes the admin, so do this only while `links` is behind the Cloudflare Access login. Set the variable to `"false"` and push, create your account at `https://links.<domain>/register`, then set it back to `"true"` and push. Restoring the database brings the accounts back, so it doesn't need this.
+- **To add another person,** log in as the admin, open the profile menu, then Server Administration, and click the + button. Fill in a display name, a username and a password, and click Create User. They log in with those, and should then change the password in their settings, because the admin knows it. Both passwords need to be long and unique, such as one from a password manager, because nothing else protects the app.
+- **On a rebuild without a backup to restore,** there is no admin, so the first account needs sign-ups on. Whoever signs up first becomes the admin, and `links` is normally public, so put the Access login in front of it first. Restoring the database brings the accounts back, so it doesn't need this.
+  1. In `terraform/cloudflare/`, with the API token set as in [setting up Cloudflare](#setting-up-cloudflare), run `terraform apply -var 'apps_without_access=[]'`. The plan should only destroy the Bypass applications in `app_bypass`. Until step 5, don't run `terraform apply` without that `-var`.
+  2. Open `https://links.<domain>` in a private window. Don't go on until it asks for an Access login.
+  3. Set `NEXT_PUBLIC_DISABLE_REGISTRATION` to `"false"` and push. Once it has deployed, create your account at `https://links.<domain>/register`, with a long, unique password.
+  4. Set it back to `"true"` and push. Once it has deployed, check that `https://links.<domain>/register` no longer shows a form.
+  5. Run `terraform apply`, which should only add the Bypass applications again. `https://links.<domain>` then shows Linkwarden's login in a private window.
 
 ## After a reboot (A11)
 
@@ -652,7 +658,7 @@ Setup:
 - [ ] The [public guard](#public-guard) is installed in each clone, and `.public-guard` lists the domain, email addresses, existing subdomains and ntfy topic.
 - [ ] [Cloudflare](#setting-up-cloudflare): the first `terraform plan` only adds resources, `terraform apply` succeeds, every existing subdomain behaves as before, `.terraform.lock.hcl` is committed, and `terraform.tfstate` is saved in a password manager.
 - [ ] [Komodo](#setting-up-komodo), steps 1 to 11: Komodo's keys are saved, `home` is connected, and the `homelab` sync runs without errors. On a new server it needs a second run for `ingress`.
-- [ ] Ingress, step 12: `whoami`, `komodo` and `nginx` load after an Access login, Komodo's buttons work through its real URL, existing subdomains behave as before, and `/execute` and `/read` accept the service token and reject requests without it.
+- [ ] Ingress, step 12: `whoami`, `komodo` and `nginx` load after an Access login, `links` shows only Linkwarden's login, Komodo's buttons work through its real URL, existing subdomains behave as before, and `/execute` and `/read` accept the service token and reject requests without it.
 - [ ] Logging, step 13: every running stack's logs can be chosen by `app` in Grafana, and the three dashboards show data.
 - [ ] `cd-poll`, step 14: it runs by hand without errors.
 - [ ] [Deploying from GitHub](#deploying-from-github), steps 1 to 6: Terraform applied again, `homelab-ci` created with Execute on `homelab-deploy` only, the `production` environment limited to `main` with its secrets, a `deploy` run that passes, and the Renovate app installed on this repo only.

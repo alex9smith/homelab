@@ -41,6 +41,24 @@ variable "existing_subdomains" {
   }
 }
 
+# Set here, not in terraform.tfvars, so that a change to it is reviewed. See "Without the Access login" in
+# docs/ADDING-AN-APP.md before adding an app.
+variable "apps_without_access" {
+  description = "Subdomains of apps on this server that are public, with only the app's own login. Each gets a Bypass application."
+  type        = set(string)
+  default     = ["links"]
+
+  validation {
+    condition     = alltrue([for name in var.apps_without_access : can(regex("^[a-z0-9]([a-z0-9-]*[a-z0-9])?$", name))])
+    error_message = "Use only the part before the domain, in lower case. A wildcard would make every app public."
+  }
+
+  validation {
+    condition     = length(setintersection(var.apps_without_access, ["komodo", "grafana", "traefik", "whoami", "nginx"])) == 0
+    error_message = "komodo, grafana, traefik, whoami and nginx must stay behind the Access login."
+  }
+}
+
 variable "create_one_time_pin" {
   description = "Whether to create the One-time PIN login method. Use false if the account already has it."
   type        = bool

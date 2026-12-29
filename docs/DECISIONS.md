@@ -265,7 +265,7 @@ The compose file follows upstream's at v2.18.0, with each service given only the
 - **Postgres stays on 16 and Meilisearch on 1.13.3,** as upstream has them. Renovate doesn't offer Postgres majors for this app, because a new major can't open the old data. Meilisearch updates never automerge: 1.14.0 refused to start on an index from 1.13.3.
 - **Meilisearch isn't backed up.** Linkwarden rebuilds the index from its database, but only after the links' `indexVersion` is cleared, which RESTORE.md covers. Tested by restoring both backups into empty folders.
 - **Its files are backed up while it runs.** The plan stops the stack for a files backup, which would send Komodo's alerts for the stack stopping and starting on many nights. Linkwarden writes each file once, and its database is dumped first, so the owner chose a copy without stopping. `backup_files_live` in `lib.sh` tries up to 3 times if a file changes while it is read, which GNU tar reports with its own exit status, then fails. A link deleted between the two copies is still in the dump, without its files. `backup_files` still stops the stack, for apps that need it.
-- **Sign-ups are off,** because it is going to be reachable without the Cloudflare Access login. Tested on v2.18.0: the admin can still add people, and no other route makes an account while no SSO provider or email is set up. SSO sign-ups have a setting of their own, `DISABLE_NEW_SSO_USERS`, so set that too if a provider is ever added.
+- **Sign-ups are off,** because `links` has no Cloudflare Access login. Tested on v2.18.0: the admin can still add people, and no other route makes an account while no SSO provider or email is set up. SSO sign-ups have a setting of their own, `DISABLE_NEW_SSO_USERS`, so set that too if a provider is ever added.
 - **It isn't in the silence alert's quiet pattern.** Linkwarden and Postgres log next to nothing when nobody uses the app, but Meilisearch logs each healthcheck, every 30 seconds. So the alert means that Meilisearch or the log collection has stopped, not that the app has.
 
 ## 2026-12-29: Traefik only accepts requests from the `ingress` network
@@ -288,3 +288,13 @@ Traefik joins every app's network, so a compromised app container could have cal
 - **One failure alerts once,** from `homelab-deploy`. `homelab-stacks` has `failure_alert = false`.
 - **`homelab-ci` still needs only Execute on `homelab-deploy`,** because stages run as Komodo's own procedure user.
 - **A commit that changes `homelab-deploy` itself still fails once,** including the one that made this change. SETUP.md says how to finish it.
+
+## 2026-12-29: Linkwarden has no Cloudflare Access login
+
+The plan (D11) puts every service behind Cloudflare Access. The owner chose to leave Linkwarden out, because its browser extension and phone app can't pass the Access login. `links` has its own Bypass application, from `apps_without_access` in `terraform/cloudflare/variables.tf`. Every other app is still behind the wildcard application, and that list refuses wildcards, the core services and nginx.
+
+- **Linkwarden's own login is the only barrier,** so every account needs a long, unique password, and sign-ups stay off.
+- **Its security updates need merging quickly.** Renovate opens them as pull requests, which don't merge themselves.
+- **Some things are public.** Anyone can read a user's name and username at `/api/v1/public/users/<id>`, and a collection marked as public is public to the internet.
+- **Login attempts are only limited by the app,** to 3 in 10 seconds. From its source, all visitors probably share that limit, so someone guessing passwords could also keep the owner from logging in. This hasn't been confirmed. There is no rate limit in Cloudflare.
+- **The list's default is in the repo,** not in `terraform.tfvars`, so a change to it is reviewed. `-var 'apps_without_access=[]'` puts Access back for the time it takes to make a first account, which SETUP.md covers.

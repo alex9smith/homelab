@@ -105,7 +105,7 @@ If the repo is private, also check that the GitHub token on Komodo's git account
 1. In Komodo, under Settings > Variables, create each secret the app needs, named `<APP>_<KEY>`, such as `MY_APP_DB_PASSWORD`, and fill in its value. Mark them as secret. Never put their values in this repo. [Each app's variables](SETUP.md#each-apps-variables) in SETUP.md shows the pattern and where each is referenced. For the app's URL, use `https://my-app.[[DOMAIN]]` in the environment, never the domain itself.
 2. Copy `komodo/apps/example-own-app.toml` to `komodo/apps/my-app.toml`, uncomment the Stack, change the names, and remove the settings the app doesn't need.
 3. In `komodo/procedures.toml`, add the stack name to the pattern in `cd-poll`, such as `"my-app, other-app"`. If this is the only first-party app so far, also set `schedule_enabled = true`.
-4. In `terraform/cloudflare/variables.tf`, add the name to the reserved list in `existing_subdomains` and to its error message. This stops it being given a Bypass application, which would make the app public. You don't need to run Terraform.
+4. In `terraform/cloudflare/variables.tf`, add the name to the reserved list in `existing_subdomains` and to its error message. This stops it being listed as an existing subdomain by mistake, which would make the app public. You don't need to run Terraform.
 5. Commit and push. Once the checks pass, `homelab-deploy` runs the sync, which deploys the app. Check that its stack is healthy in Komodo.
 
 ## 3. Add a third-party app
@@ -179,6 +179,20 @@ Do this after the app is running. The `ingress` stack can't deploy until the app
 4. Commit and push. `homelab-deploy` redeploys `ingress`, and every app is unreachable for a few seconds while it restarts. The app is then live at `my-app.<domain>` behind the Access login, with no change in Cloudflare.
 
 An app's containers can't reach other apps, or their own hostname, through Traefik: it answers 403 to anything that doesn't connect from the `ingress` network. Containers of the same app reach each other by service name.
+
+### Without the Access login
+
+Only do this if something that has to use the app can't pass the Access login, such as a phone app. It makes the app public, with only its own login. The core services and nginx can't be added.
+
+1. While the app is still behind Access, check that:
+   - every page and API that matters needs the app's own login, and you know what the rest shows to anyone
+   - your account exists with a long, unique password, no default account is left, and sign-ups are off
+   - it limits login attempts, and you will merge its security updates quickly.
+2. Add its subdomain to the default of `apps_without_access` in `terraform/cloudflare/variables.tf`, record why in `docs/DECISIONS.md`, and commit.
+3. Run `terraform apply` in `terraform/cloudflare/`, with an API token as in [setting up Cloudflare](SETUP.md#setting-up-cloudflare). The plan should only add one application, in `app_bypass`.
+4. In a private window, check that the app shows its own login, and that `https://whoami.<domain>` still asks for an Access login.
+
+To put it back behind Access, remove it from the list and apply again.
 
 ## 5. Add a job
 
@@ -256,6 +270,7 @@ The steps are the same for both kinds of app, except where they say otherwise.
    - Delete `stacks/ingress/traefik/dynamic/my-app.yml`.
    - In `stacks/ingress/compose.yaml`, remove `my-app_default` from the `traefik` service's `networks`, and from the `networks` at the end of the file.
    - In `komodo/stacks-core.toml`, remove the route file's line from the `ingress` stack's `config_files`.
+   - If its subdomain is in `apps_without_access` in `terraform/cloudflare/variables.tf`, remove it and run `terraform apply`. Otherwise, a later app with the same name would be public.
 
    Commit and push. `homelab-deploy` redeploys `ingress`, which cuts off every app for a few seconds. Check that `ingress` is healthy in Komodo, and that `https://my-app.<domain>` now gives Traefik's `404 page not found` after the Access login.
 3. **Second commit: the app.**

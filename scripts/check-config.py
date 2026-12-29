@@ -374,6 +374,8 @@ containers = {
     f"{name}-{service}-1": networks(config, service) for name, config in configs.items() for service in config.get("services", {})
 }
 for path in sorted(files):
+    if path.startswith(f"{ROUTES}/") and dirname(path) != ROUTES:
+        fail(path, f"Move it to {ROUTES}/. Traefik reads subfolders too, but the checks on routes don't")
     if dirname(path) != ROUTES:
         continue
     text = without_comments(path)

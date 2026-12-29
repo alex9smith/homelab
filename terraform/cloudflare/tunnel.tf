@@ -27,6 +27,7 @@ resource "cloudflare_zero_trust_tunnel_cloudflared_config" "homelab" {
 
   depends_on = [
     cloudflare_zero_trust_access_application.bypass,
+    cloudflare_zero_trust_access_application.app_bypass,
     cloudflare_zero_trust_access_application.homelab_ci,
     cloudflare_zero_trust_access_application.homelab,
   ]
@@ -43,6 +44,7 @@ resource "cloudflare_dns_record" "wildcard" {
 
   depends_on = [
     cloudflare_zero_trust_access_application.bypass,
+    cloudflare_zero_trust_access_application.app_bypass,
     cloudflare_zero_trust_access_application.homelab_ci,
     cloudflare_zero_trust_access_application.homelab,
     cloudflare_zero_trust_tunnel_cloudflared_config.homelab,

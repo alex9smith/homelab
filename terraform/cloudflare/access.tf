@@ -23,6 +23,22 @@ resource "cloudflare_zero_trust_access_application" "bypass" {
   }]
 }
 
+# These make apps on this server public, so that only their own login protects them.
+resource "cloudflare_zero_trust_access_application" "app_bypass" {
+  for_each = var.apps_without_access
+
+  account_id = var.account_id
+  name       = "bypass-${each.value}"
+  type       = "self_hosted"
+  domain     = "${each.value}.${var.domain}"
+
+  policies = [{
+    name     = "bypass-everyone"
+    decision = "bypass"
+    include  = [{ everyone = {} }]
+  }]
+}
+
 resource "cloudflare_zero_trust_access_service_token" "homelab_ci" {
   account_id = var.account_id
   name       = "homelab-ci"
@@ -78,6 +94,7 @@ resource "cloudflare_zero_trust_access_application" "homelab" {
   depends_on = [
     cloudflare_zero_trust_access_identity_provider.one_time_pin,
     cloudflare_zero_trust_access_application.bypass,
+    cloudflare_zero_trust_access_application.app_bypass,
     cloudflare_zero_trust_access_application.homelab_ci,
   ]
 }
