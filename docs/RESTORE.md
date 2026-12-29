@@ -32,7 +32,7 @@ sudo gzip --test /srv/backups/<app>/<date>_<kind>.<ext>   # not for mongodb arch
 
 The scripts don't back up while restoring, so if a restore runs past 01:30, the night's backup of that app may fail and alert.
 
-For a first-party app, such as `recipe-manager`, `cd-poll` starts a stopped stack again within 5 minutes. Before restoring, keep it down as in "Stopping the app" under [Changing the app](ADDING-AN-APP.md#changing-the-app), and put its settings back afterwards.
+For a first-party app, such as `recipe-manager`, `cd-poll` starts a stopped stack again within 5 minutes. Before restoring, keep it down as in "Stopping the app" under [Changing the app](ADDING-AN-APP.md#changing-the-app). Also set `schedule_enabled = false` on its scheduled jobs in `komodo/apps/<app>.toml`, because a job run in its stack uses `docker compose run`, which starts the database that the job depends on. Put its settings back afterwards.
 
 ## postgres
 

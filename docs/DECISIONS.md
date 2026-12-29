@@ -291,7 +291,7 @@ Traefik joins every app's network, so a compromised app container could have cal
 
 ## 2026-12-29: Linkwarden has no Cloudflare Access login
 
-The plan (D11) puts every service behind Cloudflare Access. The owner chose to leave Linkwarden out, because its browser extension and phone app can't pass the Access login. `links` has its own Bypass application, from `apps_without_access` in `terraform/cloudflare/variables.tf`. Every other app is still behind the wildcard application, and that list refuses wildcards, the core services and nginx.
+The plan (D11) puts every service behind Cloudflare Access. The owner chose to leave Linkwarden out, because its browser extension and phone app can't pass the Access login. `links` has its own Bypass application, from `apps_without_access` in `terraform/cloudflare/variables.tf`. Every other app is still behind the wildcard application, and that list refuses wildcards, the core services, nginx and Recipe Manager.
 
 - **Linkwarden's own login is the only barrier,** so every account needs a long, unique password, and sign-ups stay off.
 - **Its security updates need merging quickly.** Renovate opens them as pull requests, which don't merge themselves.
@@ -310,10 +310,11 @@ Its healthcheck writes to nginx's access log every 30 seconds, so it isn't in th
 
 ## 2026-12-29: Recipe Manager, the first first-party app
 
-`cd-poll`'s schedule is now on, with `recipe-manager` in its pattern. The app has no login of its own on the server: it takes the user's email address from the token that Cloudflare Access adds to each request, after checking the token's signature, issuer and AUD tag. So it has to stay behind Access, and out of `apps_without_access`.
+`cd-poll`'s schedule is now on, with `recipe-manager` in its pattern. The app has no login of its own on the server: it takes the user's email address from the token that Cloudflare Access adds to each request, after checking the token's signature, issuer and AUD tag. So it has to stay behind Access, and Terraform refuses its names in `apps_without_access`.
 
+- **Its subdomain is `plan`,** not the stack's name, `recipe-manager`. Both names are in the reserved list in `terraform/cloudflare/variables.tf`.
 - **The AUD tag is shared.** The app is covered by the wildcard `homelab` application, like most others, so its AUD tag is the same as theirs. A token issued for one of them is accepted by this app too. That is acceptable, because the same people can use them all. An app for fewer people would need its own Access application.
 - **The calendar job uses the app's own stack,** not a `job-*` stack with an image pinned by digest. `calendar-sync` is a service in the app's compose file, so it always runs the deployed version, with the same database and settings, and a rollback covers it too.
 - **Deploys don't start it,** because it is in the `jobs` profile. `docker compose run` starts a service that it names, even if its profile is off, and `RunStackService` uses that command, after pulling the repo.
-- **It doesn't make the stack unhealthy.** From Komodo v2.4.0's source, a deploy records only the services in `docker compose config`, which leaves out inactive profiles. A service that was never deployed is listed on the stack's page, but doesn't count towards its state. Until the first successful deploy, every service in the file counts. This hasn't been checked on the server.
+- **It doesn't make the stack unhealthy.** From Komodo v2.4.0's source, a deploy records only the services in `docker compose config`, which leaves out inactive profiles. A service that was never deployed is listed on the stack's page, but doesn't count towards its state. Until the first successful deploy, every service in the file counts. On the server, the stack shows as healthy while `calendar-sync` isn't running.
 - **It runs at 00:32,** before the nightly backups, and between two runs of `cd-poll`. Komodo doesn't treat a stack as busy during a `RunStackService`, so it wouldn't refuse either one, but both pull the same clone of the app's repo.

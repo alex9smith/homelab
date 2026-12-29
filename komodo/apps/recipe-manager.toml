@@ -37,8 +37,8 @@ GOOGLE_CALENDAR_ID = [[RECIPE_MANAGER_GOOGLE_CALENDAR_ID]]
 [[procedure]]
 name = "recipe-manager-calendar"
 [procedure.config]
-# Turn this on when the app replaces the old one. Until then, both would rewrite the same calendar.
-schedule_enabled = false
+# Turn this off while restoring the app's database, because each run starts the database (see docs/RESTORE.md).
+schedule_enabled = true
 schedule_format = "Cron"
 # 00:32 every day, before the nightly backups, and between two runs of cd-poll, which runs every 5 minutes and uses the
 # same clone of the app's repo.

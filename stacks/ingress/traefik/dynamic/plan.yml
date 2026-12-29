@@ -1,11 +1,12 @@
+# Recipe Manager, whose stack is called recipe-manager.
 http:
   routers:
-    recipe-manager:
-      rule: Host(`recipe-manager.{{ env "DOMAIN" }}`)
+    plan:
+      rule: Host(`plan.{{ env "DOMAIN" }}`)
       entryPoints: [web]
-      service: recipe-manager
+      service: plan
   services:
-    recipe-manager:
+    plan:
       loadBalancer:
         servers:
           - url: http://recipe-manager-web-1:8080

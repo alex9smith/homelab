@@ -91,7 +91,7 @@ In the Cloudflare dashboard:
 
 1. Open Zero Trust. If it asks, choose a team name and a plan. The Free plan is enough, but still asks for payment details.
 2. In Zero Trust > Integrations > Identity providers, check whether One-time PIN is listed.
-3. In DNS > Records, list the existing subdomains that are proxied (orange cloud). Terraform never changes their records, which take priority over its wildcard record. None may be called `komodo`, `grafana`, `traefik`, `whoami`, `nginx`, `linkwarden`, `links`, `bentopdf` or `recipe-manager`. If there is already a record named `*`, stop and decide what to do with it, because `terraform apply` fails while it exists.
+3. In DNS > Records, list the existing subdomains that are proxied (orange cloud). Terraform never changes their records, which take priority over its wildcard record. None may be called `komodo`, `grafana`, `traefik`, `whoami`, `nginx`, `linkwarden`, `links`, `bentopdf`, `recipe-manager` or `plan`. If there is already a record named `*`, stop and decide what to do with it, because `terraform apply` fails while it exists.
 4. Create an API token with a short expiry, limited to this account and domain:
 
    | Scope   | Permission                 | Access |
@@ -490,11 +490,11 @@ While the variable is `true` or `empty`, the 01:30 run fails and alerts too. It 
 
 Jobs are Komodo Procedures with a schedule, in Europe/London time. A Procedure that fails sends an alert. There are two examples, and one app's own job:
 
-| Procedure                 | Defined in                        | Runs                                     | What it does                                                                                                                                                     |
-| ------------------------- | --------------------------------- | ---------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `nginx-request`           | `komodo/apps/nginx.toml`          | Every hour from 07:20 to 23:20           | Runs the `nginx-request` Action, which requests nginx's page through Traefik and fails if it doesn't load                                                        |
-| `job-hello`               | `komodo/procedures.toml`          | 07:30 every day                          | Runs `jobs/hello/compose.yaml` once in the `job-hello` stack, which prints a line and exits                                                                      |
-| `recipe-manager-calendar` | `komodo/apps/recipe-manager.toml` | 00:32 every day, once its schedule is on | Runs the `calendar-sync` service in the `recipe-manager` stack, which copies the plan to Google Calendar. Its schedule is off until the app replaces the old one |
+| Procedure                 | Defined in                        | Runs                           | What it does                                                                                              |
+| ------------------------- | --------------------------------- | ------------------------------ | --------------------------------------------------------------------------------------------------------- |
+| `nginx-request`           | `komodo/apps/nginx.toml`          | Every hour from 07:20 to 23:20 | Runs the `nginx-request` Action, which requests nginx's page through Traefik and fails if it doesn't load |
+| `job-hello`               | `komodo/procedures.toml`          | 07:30 every day                | Runs `jobs/hello/compose.yaml` once in the `job-hello` stack, which prints a line and exits               |
+| `recipe-manager-calendar` | `komodo/apps/recipe-manager.toml` | 00:32 every day                | Runs the `calendar-sync` service in the `recipe-manager` stack, which copies the plan to Google Calendar  |
 
 The HTTP job gets nginx's hostname from the `DOMAIN` variable created in [setting up Komodo](#setting-up-komodo), so neither example needs a new variable to run. No job runs between 01:00 and 07:00, when the nightly backups and Renovate's automerge window run, and updates can restart stacks. The HTTP job tries 3 times, waiting 15 and then 30 seconds between tries, so a short restart doesn't alert.
 
