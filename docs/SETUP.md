@@ -223,7 +223,7 @@ This is done by hand, once, after [setting up Cloudflare](#setting-up-cloudflare
     - `https://whoami.<domain>` and `https://komodo.<domain>` load after an Access login. From now on, use that Komodo URL instead of the SSH tunnel.
     - `https://nginx.<domain>` shows nginx's welcome page after an Access login.
     - `https://links.<domain>` shows Linkwarden's own login page, without an Access login. Nobody can sign up yet, including you. Either restore its database, or once [pushes deploy](#deploying-from-github), make the first account as in [Linkwarden's accounts](#linkwardens-accounts).
-    - On that URL, Pull Images on the `ingress` stack works. This shows that Access lets Komodo's buttons through.
+    - In Komodo, at `https://komodo.<domain>`, Pull Images on the `ingress` stack works. This shows that Access lets Komodo's buttons through.
     - Every existing subdomain behaves as it did before.
     - This command returns a JSON error from Komodo, because it has no API key. It reads the two headers from the terminal, which keeps the secret out of the shell history.
 

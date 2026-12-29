@@ -29,6 +29,7 @@ file_paths = ["compose.yaml"]
 # List every file in stacks/ingress/traefik, or changes to it won't be deployed.
 config_files = [
   { path = "traefik/traefik.yml", services = ["traefik"], requires = "Restart" },
+  { path = "traefik/dynamic/bentopdf.yml", services = ["traefik"], requires = "Restart" },
   { path = "traefik/dynamic/grafana.yml", services = ["traefik"], requires = "Restart" },
   { path = "traefik/dynamic/ingress-only.yml", services = ["traefik"], requires = "Restart" },
   { path = "traefik/dynamic/komodo.yml", services = ["traefik"], requires = "Restart" },

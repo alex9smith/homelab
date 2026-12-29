@@ -1,0 +1,11 @@
+http:
+  routers:
+    bentopdf:
+      rule: Host(`bentopdf.{{ env "DOMAIN" }}`)
+      entryPoints: [web]
+      service: bentopdf
+  services:
+    bentopdf:
+      loadBalancer:
+        servers:
+          - url: http://bentopdf-bentopdf-1:8080

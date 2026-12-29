@@ -301,6 +301,9 @@ The plan (D11) puts every service behind Cloudflare Access. The owner chose to l
 
 ## 2026-12-29: BentoPDF loads some of its tools from outside
 
-BentoPDF processes files in the browser and never uploads them, so its container only serves static files, and there is nothing to back up. Tested on 2.8.12: Office conversion uses only files from the container, but other tools make the browser download their code from `cdn.jsdelivr.net`, including merging, OCR and PDF to Markdown. OCR also gets a font from `rawcdn.githack.com`. Those tools don't work if the browser can't reach these sites. Serving that code from here would mean building our own image, so the published one is used as it is.
+BentoPDF processes files in the browser and doesn't upload them, so its container only serves static files, and there is nothing to back up. Tested on 2.8.12: Office conversion uses only files from the container, but other tools make the browser download their code from `cdn.jsdelivr.net`, including merging, OCR and PDF to Markdown. OCR also gets a font from `rawcdn.githack.com`. Those tools don't work if the browser can't reach these sites. Serving that code from here would mean building our own image, so the published one is used as it is.
+
+- **Nothing enforces that files stay in the browser.** That is how the app behaves, but the code from outside runs with access to the open file.
+- **Timestamping a PDF shouldn't work here.** From its source and the image's `Content-Security-Policy`, the app's own headers block the timestamp servers on a self-hosted copy. This hasn't been tested.
 
 Its healthcheck writes to nginx's access log every 30 seconds, so it isn't in the silence alert's quiet pattern.
