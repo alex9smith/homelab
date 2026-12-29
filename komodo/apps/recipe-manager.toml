@@ -18,7 +18,6 @@ webhook_enabled = false
 # ACCESS_TEAM_DOMAIN is the Zero Trust team's hostname, ending in .cloudflareaccess.com, without https://.
 # ACCESS_AUD is the homelab Access application's AUD tag, from terraform output -raw homelab_access_aud. The app only
 # accepts Access tokens issued for it, and reads the user's email address from them.
-# OAUTH_CLIENT_ID and ALLOWED_USER_EMAILS (separated by commas) are for the Google sign-in in the app's frontend.
 # GOOGLE_CREDENTIALS_B64 is the JSON key of the service account that updates the calendar, in base64 on one line.
 # GOOGLE_CALENDAR_ID is the calendar that recipe-manager-calendar updates. It replaces every event in it.
 environment = """
@@ -26,8 +25,6 @@ DATA_DIR = /srv/data/recipe-manager
 DB_PASSWORD = [[RECIPE_MANAGER_DB_PASSWORD]]
 ACCESS_TEAM_DOMAIN = [[RECIPE_MANAGER_ACCESS_TEAM_DOMAIN]]
 ACCESS_AUD = [[RECIPE_MANAGER_ACCESS_AUD]]
-OAUTH_CLIENT_ID = [[RECIPE_MANAGER_OAUTH_CLIENT_ID]]
-ALLOWED_USER_EMAILS = [[RECIPE_MANAGER_ALLOWED_USER_EMAILS]]
 GOOGLE_CREDENTIALS_B64 = [[RECIPE_MANAGER_GOOGLE_CREDENTIALS_B64]]
 GOOGLE_CALENDAR_ID = [[RECIPE_MANAGER_GOOGLE_CALENDAR_ID]]
 """
