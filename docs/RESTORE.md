@@ -162,6 +162,26 @@ The archive holds the contents of the directory or volume, with each file's owne
 
 3. Start the stack in Komodo, and check the app. Once it works, delete the `.before-restore` directory.
 
+## Linkwarden's search index
+
+Linkwarden's Meilisearch index isn't backed up, because the app rebuilds it from its database. Rebuild it after restoring that database, or when Meilisearch moves to another minor version, which can't open the old index. The app only indexes links that its database doesn't mark as indexed, so an empty index stays empty until the marks are cleared.
+
+1. In Komodo, stop the `linkwarden` stack.
+2. Move the old index aside:
+
+   ```sh
+   sudo mv /srv/data/linkwarden/meilisearch /srv/data/linkwarden/meilisearch.before-rebuild
+   ```
+
+3. Start the stack in Komodo. If you are changing Meilisearch's version, merge the update instead, which deploys it.
+4. Once the stack is healthy, clear the marks. Linkwarden then indexes 50 links about every 10 seconds, and logs how many are left:
+
+   ```sh
+   sudo docker exec linkwarden-postgres-1 psql -U postgres -c 'UPDATE "Link" SET "indexVersion" = NULL'
+   ```
+
+5. Check that searching in Linkwarden finds a link, then delete the `.before-rebuild` directory.
+
 ## Komodo's own database
 
 Restore Komodo from its own backup, made at 01:15 by the `komodo-database-backup` Procedure. The nightly Postgres dump from `scripts/backup/komodo.sh` can't restore Komodo: it proves that the postgres backup works, which is what [Testing a restore](#testing-a-restore-a10) checks. FerretDB keeps its list of collections and indexes in tables that belong to the DocumentDB extension, and `pg_dumpall` leaves out the data of such tables, so in a restored copy the collections' data is there but FerretDB can't find it.

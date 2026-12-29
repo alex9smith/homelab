@@ -256,3 +256,13 @@ Renovate merges most updates to Traefik, whoami, Loki, Alloy, the socket proxy a
 - **Not checked:** cloudflared, which is never started, so its updates still merge after only the other checks. Nor are the apps' own images, Komodo, the queries in the dashboards, or whether ntfy accepts a notification.
 
 The first run found that `socket-proxy` couldn't start. It had `user: root`, but its image has no `/etc/passwd`, and Docker 27.4 refuses a user name it can't look up. It is now `user: "0"`, the same user by number.
+
+## 2026-12-29: Linkwarden, the first real app
+
+The compose file follows upstream's at v2.18.0, with each service given only the variables it uses instead of a shared `.env`.
+
+- **The stack is `linkwarden` and its subdomain is `links`.** Both are reserved in `terraform/cloudflare/variables.tf`.
+- **Postgres stays on 16 and Meilisearch on 1.13.3,** as upstream has them. Renovate doesn't offer Postgres majors for this app, because a new major can't open the old data. Meilisearch updates never automerge: 1.14.0 refused to start on an index from 1.13.3.
+- **Meilisearch isn't backed up.** Linkwarden rebuilds the index from its database, but only after the links' `indexVersion` is cleared, which RESTORE.md covers. Tested by restoring both backups into empty folders.
+- **Its files are backed up while it runs.** The plan stops the stack for a files backup, which would send Komodo's alerts for the stack stopping and starting on many nights. Linkwarden writes each file once, and its database is dumped first, so the owner chose a copy without stopping. `backup_files_live` in `lib.sh` tries up to 3 times if a file changes while it is read, which GNU tar reports with its own exit status, then fails. A link deleted between the two copies is still in the dump, without its files. `backup_files` still stops the stack, for apps that need it.
+- **It isn't in the silence alert's quiet pattern.** Linkwarden and Postgres log next to nothing when nobody uses the app, but Meilisearch logs each healthcheck, every 30 seconds. So the alert means that Meilisearch or the log collection has stopped, not that the app has.

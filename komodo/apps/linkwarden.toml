@@ -1,0 +1,24 @@
+# Linkwarden, a third-party app with its compose file in this repo. Its subdomain is links, not the stack's name.
+# Its name is also in the homelab-deploy pattern in komodo/procedures.toml.
+[[stack]]
+name = "linkwarden"
+deploy = true
+tags = ["third-party"]
+[stack.config]
+server = "home"
+git_provider = "github.com"
+git_account = "alex9smith"
+repo = "alex9smith/homelab"
+branch = "main"
+run_directory = "stacks/apps/linkwarden"
+file_paths = ["compose.yaml"]
+webhook_enabled = false
+# Make each secret with openssl rand -hex 32. DB_PASSWORD goes into a URL, so it can only have letters and digits.
+# Keep AUTH_SECRET in a password manager: a new one signs everyone out and breaks their API keys.
+environment = """
+DATA_DIR = /srv/data/linkwarden
+APP_URL = https://links.[[DOMAIN]]
+DB_PASSWORD = [[LINKWARDEN_DB_PASSWORD]]
+AUTH_SECRET = [[LINKWARDEN_AUTH_SECRET]]
+MEILI_MASTER_KEY = [[LINKWARDEN_MEILI_MASTER_KEY]]
+"""

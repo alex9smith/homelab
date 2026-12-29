@@ -14,6 +14,7 @@ The examples use an app called `my-app`. Its name becomes its Komodo stack name 
 - Use one lower-case name with no dots. Cloudflare's certificate, DNS record and Access login only cover one level of subdomain.
 - It can't be the name of an existing subdomain.
 - It will be visible in this public repo, even if the app's repo is private.
+- The subdomain can be another name, as long as it follows the same rules, such as `links` for the `linkwarden` stack. Both names then go in the reserved list in `terraform/cloudflare/variables.tf`, and the route file is named after the subdomain, such as `links.yml`.
 
 The steps below change several files that have to agree. `scripts/check-config.py` runs in CI and names any file you missed, such as a config file that isn't in `config_files` or an app that isn't in its Procedure's pattern. It also checks this repo's compose files against most of the rules in sections 3 and 5, such as pinned images and no published ports. `homelab-deploy` doesn't run until it passes. Container jobs and the nightly backups don't wait for it: they pull `main` at each run, so fix or revert a failing change before the next one. To run it before you push, see [Checking changes locally](SETUP.md#checking-changes-locally).
 

@@ -27,7 +27,7 @@ Do these in order. Each step links to its section below, and the [handover check
 1. On your own machine, clone this repo and set up the [public guard](#public-guard), before you commit anything.
 2. [Set up Cloudflare](#setting-up-cloudflare) with Terraform, from your own machine.
 3. Make the ntfy topic, add it to `.public-guard` and subscribe to it on your phone: steps 1, 2 and 4 of [setting up alerts](#setting-up-alerts). Komodo needs the topic in step 9 of setting up Komodo.
-4. On the server, [set up Komodo](#setting-up-komodo). Its first sync deploys `ingress`, `observability` and `nginx`, and adds the jobs, backups and alerter.
+4. On the server, [set up Komodo](#setting-up-komodo). Its first sync deploys `ingress`, `observability` and the apps in `komodo/apps/`, and adds the jobs, backups and alerter.
 5. [Set up deploying from GitHub](#deploying-from-github), including the Renovate app.
 6. [Protect the repo](#protecting-the-repo) with GitHub's rulesets and Actions settings.
 7. Finish [setting up alerts](#setting-up-alerts), from step 5.
@@ -80,7 +80,7 @@ In the Cloudflare dashboard:
 
 1. Open Zero Trust. If it asks, choose a team name and a plan. The Free plan is enough, but still asks for payment details.
 2. In Zero Trust > Integrations > Identity providers, check whether One-time PIN is listed.
-3. In DNS > Records, list the existing subdomains that are proxied (orange cloud). Terraform never changes their records, which take priority over its wildcard record. None may be called `komodo`, `grafana`, `traefik`, `whoami` or `nginx`. If there is already a record named `*`, stop and decide what to do with it, because `terraform apply` fails while it exists.
+3. In DNS > Records, list the existing subdomains that are proxied (orange cloud). Terraform never changes their records, which take priority over its wildcard record. None may be called `komodo`, `grafana`, `traefik`, `whoami`, `nginx`, `linkwarden` or `links`. If there is already a record named `*`, stop and decide what to do with it, because `terraform apply` fails while it exists.
 4. Create an API token with a short expiry, limited to this account and domain:
 
    | Scope   | Permission                 | Access |
@@ -192,7 +192,7 @@ This is done by hand, once, after [setting up Cloudflare](#setting-up-cloudflare
 6. Log in with the admin username and password, and turn on TOTP on your profile page. Passkeys only work on Komodo's real URL, so they have to wait for ingress.
 7. On the Servers page, check that `home` is connected. It registers itself on the first start.
 8. In Settings > Providers, add a git account for `github.com` with username `alex9smith` and a fine-grained GitHub token. Give the token read-only Contents access to this repo and any private app repos.
-9. In Settings > Variables, create these variables. The first sync deploys the stacks that need them. [Secrets and variables](#secrets-and-variables) lists every variable and where it is used.
+9. In Settings > Variables, create these variables, and every app's own secrets, which are the names in double square brackets in `komodo/apps/*.toml` that start with the app's name. Do this before the first sync, because Komodo leaves a missing variable as written: an app would start with text from this public repo as its password, and its database would keep it. If you are restoring an app's data, use the values you saved, not new ones. The first sync deploys the stacks that need them. [Secrets and variables](#secrets-and-variables) lists every variable and where it is used.
 
    | Variable                 | Secret | Value                                                                                                     |
    | ------------------------ | ------ | --------------------------------------------------------------------------------------------------------- |
@@ -207,7 +207,7 @@ This is done by hand, once, after [setting up Cloudflare](#setting-up-cloudflare
     - Account `alex9smith`, repo `alex9smith/homelab`, branch `main`, resource path `komodo`.
     - Turn on Delete Unmatched Resources. Leave Managed, Sync Variables and Sync User Groups off, because this repo is public.
     - Don't add its webhook to GitHub.
-11. Execute the sync. It adds the `komodo` stack, the [scheduled jobs](#scheduled-jobs), the [backups](#backups) and the [alerter](#alerts), deploys the `ingress`, `observability` and `nginx` stacks, and deletes the unused default builder. On a new or rebuilt server, `ingress` usually fails on this first sync, because it joins the networks of the apps in `komodo/apps/`, such as `nginx`, and those may not exist yet: the sync starts every stack at the same time. Run the sync again once the apps are running, and `ingress` deploys. Later syncs don't need this, because the apps' networks already exist.
+11. Execute the sync. It adds the `komodo` stack, the [scheduled jobs](#scheduled-jobs), the [backups](#backups) and the [alerter](#alerts), deploys `ingress`, `observability` and the apps in `komodo/apps/`, and deletes the unused default builder. On a new or rebuilt server, `ingress` usually fails on this first sync, because it joins the networks of the apps in `komodo/apps/`, such as `nginx`, and those may not exist yet: the sync starts every stack at the same time. Run the sync again once the apps are running, and `ingress` deploys. Later syncs don't need this, because the apps' networks already exist.
 12. Check ingress:
     - `https://whoami.<domain>` and `https://komodo.<domain>` load after an Access login. From now on, use that Komodo URL instead of the SSH tunnel.
     - `https://nginx.<domain>` shows nginx's welcome page after an Access login.
@@ -275,7 +275,7 @@ Do this once, after [setting up Komodo](#setting-up-komodo):
 5. In the Actions tab, run the `validate` workflow on `main`. Its `deploy` job passes, and in Komodo, `homelab-deploy` has a new run by `homelab-ci` that finished without errors.
 6. Install the [Renovate GitHub app](https://github.com/apps/renovate), and give it access to this repo only. It reads `renovate.json` and opens a Dependency Dashboard issue that lists the updates it has found.
 
-Renovate merges minor, patch and digest updates, and every cloudflared update, between 02:00 and 06:00, once the version is at least a day old and the checks pass on its branch. It opens a pull request instead for major updates, and for Komodo, FerretDB, the `keinos/sqlite3` image that SQLite backups use, the Cloudflare Terraform provider, and the GitHub Actions and tool images in `.github/workflows/`. As well as the compose files, it updates the images pinned by tag and digest in `scripts/backup/lib.sh` and in the commands in this file and `docs/RESTORE.md`. Merging a pull request deploys the update, except for:
+Renovate merges most minor, patch and digest updates between 02:00 and 06:00, once the version is at least a day old and the checks pass on its branch. It opens a pull request instead for most major updates, and for images and tools that need more care. The `packageRules` in `renovate.json` say which those are, and why. As well as the compose files, it updates the images pinned by tag and digest in `scripts/backup/lib.sh` and in the commands in this file and `docs/RESTORE.md`. Merging a pull request deploys the update, except for:
 
 - Komodo and FerretDB, which you apply as in [Updating Komodo](#updating-komodo).
 - The Terraform provider, because CI validates the Terraform files but never applies them. Pull the merged change, then run `terraform init -upgrade` and `terraform apply` in `terraform/cloudflare/`. Commit `.terraform.lock.hcl` if it changed.
@@ -431,7 +431,7 @@ Two Procedures back up the server every night, before Renovate's 02:00 to 06:00 
 | `komodo-database-backup` | 01:15 | Komodo's built-in backup of its own database, into a dated folder in `/srv/backups/komodo/`. Komodo keeps the newest 14                     |
 | `nightly-backups`        | 01:30 | Pulls this repo into the `homelab-scripts` Repo, whose on-pull command runs `scripts/backup/run-all.sh`. That runs every app's backup script |
 
-`run-all.sh` runs each script in `scripts/backup/` except `lib.sh`, as root in the Periphery container. Each writes `/srv/backups/<app>/<YYYY-MM-DD>_<kind>.<ext>`, and the newest 14 of each are kept. A dump that exits with an error, is empty or looks cut short counts as failed, and leaves no file. If any app fails, the Procedure fails. The only app script so far is `komodo.sh`, which dumps Komodo's own Postgres to prove that the postgres backup works. That dump can't restore Komodo, which is restored from its own backup instead. [docs/RESTORE.md](RESTORE.md) says how to restore each kind, and Komodo.
+`run-all.sh` runs each script in `scripts/backup/` except `lib.sh`, as root in the Periphery container. Each writes `/srv/backups/<app>/<YYYY-MM-DD>_<kind>.<ext>`, and the newest 14 of each are kept. A dump that exits with an error, is empty or looks cut short counts as failed, and leaves no file. If any app fails, the Procedure fails. `linkwarden.sh` backs up Linkwarden's database and files. `komodo.sh` dumps Komodo's own Postgres to prove that the postgres backup works. That dump can't restore Komodo, which is restored from its own backup instead. [docs/RESTORE.md](RESTORE.md) says how to restore each kind, and Komodo.
 
 Database passwords never pass through the scripts: each dump runs inside the database's container, with the credentials in that container's environment. The backups are readable by root only. Off-site copies aren't set up yet. `run-all.sh` shows where they would go.
 
@@ -457,7 +457,7 @@ Database passwords never pass through the scripts: each dump runs inside the dat
 
 4. Test a restore with [Testing a restore](RESTORE.md#testing-a-restore-a10) in `docs/RESTORE.md`.
 
-To back up a new app, add `scripts/backup/<app>.sh`, which calls a function from `lib.sh` for each of its databases or data folders. `lib.sh` describes the functions, and `komodo.sh` is an example. It runs the next night, with no change in Komodo.
+To back up a new app, add `scripts/backup/<app>.sh`, which calls a function from `lib.sh` for each of its databases or data folders. `lib.sh` describes the functions, and `komodo.sh` is an example. For files, `backup_files` stops the app's stack while it makes the archive, which can alert, and `backup_files_live` doesn't, for files that are written once and rarely change. The script runs the next night, with no change in Komodo.
 
 ### Testing the backup failure alert
 
@@ -505,14 +505,14 @@ Turn on Secret for every variable except those marked No below. Komodo hides sec
 
 These exist on every install. The last two exist only while you test an alert.
 
-| Variable                 | Secret | Value                                                                             | Used in                                                                                              |
-| ------------------------ | ------ | --------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
-| `DOMAIN`                 | No     | The domain, without a subdomain                                                   | `komodo/stacks-core.toml` (Traefik's routes, Grafana's URL), `komodo/apps/nginx.toml` (the HTTP job) |
-| `TUNNEL_TOKEN`           | Yes    | `terraform output -raw tunnel_token`                                              | `komodo/stacks-core.toml`, for cloudflared in the `ingress` stack                                    |
-| `GRAFANA_ADMIN_PASSWORD` | Yes    | Generated. Only used on Grafana's first start                                     | `komodo/stacks-core.toml`, for Grafana in the `observability` stack                                  |
-| `NTFY_TOPIC`             | Yes    | The ntfy topic, from [setting up alerts](#setting-up-alerts)                      | `komodo/alerters.toml` (Komodo's alerter), `komodo/stacks-core.toml` (Grafana's contact point)       |
-| `JOBS_FORCE_FAIL`        | No     | `true` to [test the jobs' alert](#testing-the-failure-alert)                      | `komodo/procedures.toml` (`job-hello`), `komodo/apps/nginx.toml` (`nginx-request`)                   |
-| `BACKUP_FORCE_FAIL`      | No     | `true` or `empty` to [test the backups' alert](#testing-the-backup-failure-alert) | `komodo/procedures.toml` (the `homelab-scripts` Repo)                                                |
+| Variable                 | Secret | Value                                                                             | Used in                                                                                                                            |
+| ------------------------ | ------ | --------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `DOMAIN`                 | No     | The domain, without a subdomain                                                   | `komodo/stacks-core.toml` (Traefik's routes, Grafana's URL), `komodo/apps/nginx.toml` (the HTTP job), apps' URLs in `komodo/apps/` |
+| `TUNNEL_TOKEN`           | Yes    | `terraform output -raw tunnel_token`                                              | `komodo/stacks-core.toml`, for cloudflared in the `ingress` stack                                                                  |
+| `GRAFANA_ADMIN_PASSWORD` | Yes    | Generated. Only used on Grafana's first start                                     | `komodo/stacks-core.toml`, for Grafana in the `observability` stack                                                                |
+| `NTFY_TOPIC`             | Yes    | The ntfy topic, from [setting up alerts](#setting-up-alerts)                      | `komodo/alerters.toml` (Komodo's alerter), `komodo/stacks-core.toml` (Grafana's contact point)                                     |
+| `JOBS_FORCE_FAIL`        | No     | `true` to [test the jobs' alert](#testing-the-failure-alert)                      | `komodo/procedures.toml` (`job-hello`), `komodo/apps/nginx.toml` (`nginx-request`)                                                 |
+| `BACKUP_FORCE_FAIL`      | No     | `true` or `empty` to [test the backups' alert](#testing-the-backup-failure-alert) | `komodo/procedures.toml` (the `homelab-scripts` Repo)                                                                              |
 
 ### Each app's variables
 

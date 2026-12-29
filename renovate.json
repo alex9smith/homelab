@@ -57,6 +57,28 @@
       "automerge": false
     },
     {
+      "description": ["Linkwarden is only on GHCR. Renovate has no release dates there, and would never offer its updates while waiting a day for one."],
+      "matchPackageNames": ["ghcr.io/linkwarden/linkwarden"],
+      "automerge": false,
+      "minimumReleaseAge": "0 days",
+      "prBodyNotes": ["Check which Postgres major and Meilisearch version Linkwarden's docker-compose.yml uses at this release."]
+    },
+    {
+      "description": ["Meilisearch can't open an index made by another minor version, so its updates are merged by hand, with the index rebuilt."],
+      "matchPackageNames": ["getmeili/meilisearch"],
+      "automerge": false,
+      "prBodyNotes": [
+        "Only merge this once Linkwarden's docker-compose.yml uses this version. If the minor or major version changes, Meilisearch won't start on the old index: rebuild it as described under \"Linkwarden's search index\" in docs/RESTORE.md."
+      ]
+    },
+    {
+      "description": ["A new Postgres major can't open the old data. It needs a dump and restore, so it isn't offered. Minor updates merge as usual."],
+      "matchPackageNames": ["postgres"],
+      "matchFileNames": ["stacks/apps/linkwarden/**"],
+      "matchUpdateTypes": ["major"],
+      "enabled": false
+    },
+    {
       "description": ["CI validates the Terraform files but never applies them, so these updates are applied by hand."],
       "matchManagers": ["terraform"],
       "automerge": false

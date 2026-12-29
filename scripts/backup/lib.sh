@@ -21,12 +21,16 @@ umask 077
 # script can use that through docker exec instead.
 BACKUP_SQLITE_IMAGE="keinos/sqlite3:3.55.0@sha256:0138718854c2b65d4134b2f835e9feede6245f72064efbc86a0dc702f7850329"
 BACKUP_TAR_IMAGE="alpine:3.25.1@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e"
+# For backup_files_live, which needs the exit statuses of GNU tar. Alpine has BusyBox tar.
+BACKUP_GNU_TAR_IMAGE="debian:13.8-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979"
 
 : "${BACKUP_ROOT:=/srv/backups}"
 : "${BACKUP_DATE:=$(date +%F)}"
 # "true" makes every dump exit non-zero, and "empty" makes every dump write nothing. Anything else is ignored.
 # run-all.sh sets it from the BACKUP_FORCE_FAIL Komodo variable, to test the failure alert (see docs/SETUP.md).
 : "${BACKUP_FORCE_FAIL:=}"
+# Seconds that backup_files_live waits before it tries again.
+: "${BACKUP_RETRY_WAIT:=30}"
 
 backup_log() { printf '%s\n' "$*" >&2; }
 backup_error() { printf 'ERROR: %s\n' "$*" >&2; }
@@ -225,12 +229,27 @@ backup_sqlite() {
 
 # --- files ------------------------------------------------------------------
 
+# _backup_source_exists <app> <source>
+_backup_source_exists() {
+  local app=$1 source=$2
+  if [ "${source#/}" != "$source" ] && [ ! -d "$source" ]; then
+    backup_error "$app: $source isn't a directory"
+    return 1
+  fi
+  if [ "${source#/}" = "$source" ] && ! docker volume inspect "$source" >/dev/null 2>&1; then
+    backup_error "$app: there is no volume called $source"
+    return 1
+  fi
+}
+
+# _backup_tar <source> [image]
+# A directory is archived with this container's own tar, which is GNU tar, and a volume with the tar in <image>.
 _backup_tar() {
-  local source=$1
+  local source=$1 image=${2:-$BACKUP_TAR_IMAGE}
   if [ "${source#/}" != "$source" ]; then
     tar --create --file=- --directory="$source" .
   else
-    docker run --rm --network none --volume "$source:/data:ro" "$BACKUP_TAR_IMAGE" tar -c -f - -C /data .
+    docker run --rm --network none --volume "$source:/data:ro" "$image" tar -c -f - -C /data .
   fi
 }
 
@@ -269,13 +288,39 @@ backup_files() {
     backup_error "$app: the komodo stack can't be stopped for a files backup"
     return 1
   fi
-  if [ "${source#/}" != "$source" ] && [ ! -d "$source" ]; then
-    backup_error "$app: $source isn't a directory"
-    return 1
-  fi
-  if [ "${source#/}" = "$source" ] && ! docker volume inspect "$source" >/dev/null 2>&1; then
-    backup_error "$app: there is no volume called $source"
-    return 1
-  fi
+  _backup_source_exists "$app" "$source" || return 1
   _backup_write "$app" "files${4:+-$4}" tar.gz "" _backup_files_dump "$stack" "$source"
+}
+
+_backup_files_live_dump() {
+  local source=$1
+  local -a statuses
+  _backup_tar "$source" "$BACKUP_GNU_TAR_IMAGE" | gzip -c
+  statuses=("${PIPESTATUS[@]}")
+  # GNU tar exits 1 only when a file changed, shrank or was removed while it was read. Errors such as an unreadable
+  # file are 2, and Docker's own are higher.
+  if [ "${statuses[0]}" -eq 1 ] && [ "${statuses[1]}" -eq 0 ]; then _backup_files_changed=1; fi
+  [ "${statuses[0]}" -eq 0 ] && [ "${statuses[1]}" -eq 0 ]
+}
+
+# backup_files_live <app> <source> [label]
+# The same archive as backup_files, taken while the app keeps running, so with no downtime. If a file changes while
+# the archive is made, it tries again, up to 3 times in all, and then fails. Any other error fails straight away.
+# Only for files that are written once and then left alone, such as saved pages or uploads, never for a database. If
+# a database refers to the files, back it up first, so that they are already there when the archive is made.
+backup_files_live() {
+  local app=$1 source=$2 attempt
+  _backup_source_exists "$app" "$source" || return 1
+  for attempt in 1 2 3; do
+    # Set by _backup_files_live_dump. A forced failure doesn't run that, so it isn't tried again.
+    _backup_files_changed=0
+    if _backup_write "$app" "files${3:+-$3}" tar.gz "" _backup_files_live_dump "$source"; then return 0; fi
+    if [ "$_backup_files_changed" -eq 0 ]; then return 1; fi
+    if [ "$attempt" -lt 3 ]; then
+      backup_log "$app: files changed during attempt $attempt of 3, trying again in $BACKUP_RETRY_WAIT seconds"
+      sleep "$BACKUP_RETRY_WAIT"
+    fi
+  done
+  backup_error "$app: files changed during every attempt"
+  return 1
 }

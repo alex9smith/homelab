@@ -1,0 +1,58 @@
+# Linkwarden, a bookmark manager that keeps copies of the pages it saves.
+# From docker-compose.yml, .env.sample and the Dockerfile in github.com/linkwarden/linkwarden at v2.18.0.
+services:
+  linkwarden:
+    # The image has its own healthcheck, a request to its home page.
+    image: ghcr.io/linkwarden/linkwarden:v2.18.0
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      meilisearch:
+        condition: service_healthy
+    environment:
+      # Upstream's user and database, both called postgres. The password goes into a URL, so it has to be hex.
+      DATABASE_URL: postgresql://postgres:${DB_PASSWORD:?}@postgres:5432/postgres
+      # The address people open, with no path.
+      AUTH_URL: ${APP_URL:?}
+      AUTH_SECRET: ${AUTH_SECRET:?}
+      # Without this key, the app doesn't use Meilisearch. It looks for it at http://meilisearch:7700 by default.
+      MEILI_MASTER_KEY: ${MEILI_MASTER_KEY:?}
+      # Leave ALLOW_PRIVATE_NETWORK_ACCESS, PROXY and PLAYWRIGHT_WS_URL unset. Each weakens the check that stops a saved
+      # link from reaching other containers or the home network.
+    volumes:
+      # Saved pages, screenshots, PDFs and uploads.
+      - ${DATA_DIR:?}/files:/data/data
+
+  postgres:
+    # The major version upstream uses. A new one can't open this data: it needs a dump and restore (see renovate.json).
+    image: postgres:16.16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?}
+    volumes:
+      - ${DATA_DIR:?}/postgres:/var/lib/postgresql/data
+    healthcheck:
+      # Over TCP, because the temporary server that sets up a new database only listens on a socket.
+      test: ["CMD", "pg_isready", "-q", "-h", "127.0.0.1", "-U", "postgres"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  meilisearch:
+    # The version upstream uses. Another minor version can't open this index (see renovate.json).
+    image: getmeili/meilisearch:v1.13.3
+    restart: unless-stopped
+    environment:
+      MEILI_ENV: production
+      MEILI_MASTER_KEY: ${MEILI_MASTER_KEY:?}
+      MEILI_NO_ANALYTICS: "true"
+    volumes:
+      # Only the search index, which the app can rebuild from Postgres (see scripts/backup/linkwarden.sh).
+      - ${DATA_DIR:?}/meilisearch:/meili_data
+    healthcheck:
+      # Each check adds a line to its log, which keeps the silence alert from firing when nobody uses the app.
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:7700/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
