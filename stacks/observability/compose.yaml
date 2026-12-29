@@ -7,7 +7,7 @@ services:
       - -allowfrom=alloy
       - -allowHEAD=/_ping
       - -allowGET=/v1\.[0-9]+/(containers/json|containers/[0-9a-f]+/(json|logs)|networks)
-    user: root # Owns the Docker socket on the host
+    user: "0" # Root, which owns the Docker socket on the host. The image has no user names.
     cap_drop:
       - ALL
     security_opt:

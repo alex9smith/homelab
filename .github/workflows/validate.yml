@@ -106,6 +106,19 @@ jobs:
         with:
           args: -chdir=terraform/cloudflare fmt -check -diff
 
+  # Starts the images and config that a deploy would, apart from cloudflared, with dummy values. This also decides
+  # whether Renovate can merge an update to them.
+  stacks:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Start the ingress and observability stacks
+        run: scripts/test-stacks.py
+
   renovate:
     runs-on: ubuntu-26.04
     steps:
@@ -141,7 +154,7 @@ jobs:
   # Runs the homelab-deploy Procedure in Komodo once every check has passed on main, and waits for it to finish.
   # Pull requests never deploy.
   deploy:
-    needs: [config, workflows, terraform, renovate, gitleaks]
+    needs: [config, workflows, terraform, stacks, renovate, gitleaks]
     if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-26.04
     environment: production

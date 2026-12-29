@@ -62,6 +62,14 @@ python3 scripts/check-config.py
 
 It only reads the repo, includes files you haven't committed yet, and never prints a value from your own environment or a `.env` file.
 
+`scripts/test-stacks.py` starts the `ingress` and `observability` stacks with dummy values, without cloudflared, and checks that the routes, dashboards, alert rules and logging work. CI runs it too, before a deploy or a Renovate merge. It needs the same tools, with Docker running, and takes under a minute once it has downloaded about 3 GB of images:
+
+```sh
+python3 scripts/test-stacks.py
+```
+
+Everything it creates has a random name starting with `homelab-test-`, and is removed at the end. If it is killed before it can clean up, `docker ps -a`, `docker network ls` and `docker volume ls` list what is left, with `--filter name=homelab-test`. While it runs, its copy of Alloy reads the logs of every container on the machine into its own Loki, which is removed with the rest. If the test fails, its output can name your other containers and Compose projects, so read it before you share it. Don't run it on the server: the real Alloy would collect the test's logs, and Grafana would alert half an hour later that the test had stopped logging.
+
 CI also lints every YAML file, the shell scripts and the workflow, and checks the Terraform files without credentials. The commands are in `.github/workflows/validate.yml`. If `terraform fmt -check` fails, run `terraform fmt` in `terraform/cloudflare/`.
 
 ## Setting up Cloudflare

@@ -54,6 +54,11 @@ def strings(value):
         yield value
 
 
+def not_json(name):
+    """Python accepts NaN and Infinity, which aren't JSON."""
+    raise ValueError(f"{name} isn't a JSON number")
+
+
 def env_values(text):
     """The names and values in a Komodo environment or an env file. Komodo accepts = and : as separators."""
     pairs = re.findall(r"^[ \t]*(?:-[ \t]*)?(\w+)[ \t]*[=:][ \t]*(.*?)[ \t]*(?:[ \t]#.*)?$", text, re.M)
@@ -164,15 +169,20 @@ for path in sorted(files):
 stacks = resources["stack"]
 # This repo is the one the sync reads.
 this_repo = resources["resource_sync"]["homelab"]["config"]["repo"]
-# Stacks that don't take their compose file from repo. They are reported here and left out of everything below.
+# Stacks that don't take their compose file from repo, and jobs in another repo. They are reported here and left out
+# of everything below.
 unchecked = set()
 for name, stack in sorted(stacks.items()):
     # Komodo uses the first of files_on_host, linked_repo, repo and file_contents that is set.
     other_sources = [key for key in ("files_on_host", "linked_repo", "file_contents") if stack["config"].get(key)]
-    if other_sources or not stack["config"].get("repo"):
+    repo = stack["config"].get("repo")
+    if other_sources or not repo:
         unchecked.add(name)
         remove = f"remove {listed(other_sources)}, and " if other_sources else ""
         fail(stack["file"], f"Stack {name}: {remove}set repo to the repo that has its compose file, so that its rules are checked")
+    elif name.startswith("job-") and repo != this_repo:
+        unchecked.add(name)
+        fail(stack["file"], f"Stack {name}: set repo to {this_repo}. Jobs live in this repo, in jobs/, so that their rules are checked")
 own = {name for name, stack in stacks.items() if stack["config"].get("repo") == this_repo} - unchecked
 jobs = {name for name in stacks if name.startswith("job-")} - unchecked
 first_party = set(stacks) - own - jobs - unchecked
@@ -247,8 +257,9 @@ for name, config in configs.items():
     directory, compose_file = normpath(stacks[name]["config"].get("run_directory", "")), compose_files[name][0]
     text = "\n".join(map(without_comments, compose_files[name]))
     # $$ is an escaped $, not a variable, such as in a shell command that prints "image: $$NAME".
+    # A YAML tag or anchor, such as !!str or &name, can come before the image.
     variable_images = re.findall(
-        r"(?<![\w.-])image[\"']?\s*:\s*[\"']?((?:[^\s,\"'}$]|\$\$)*\$(?!\$)[^\s\"']*)", text
+        r"(?<![\w.-])image[\"']?\s*:\s*(?:[!&]\S*\s+)*[\"']?((?:[^\s,\"'}$]|\$\$)*\$(?!\$)[^\s\"']*)", text
     )
     for image in variable_images:
         fail(compose_file, f"Write the image {image} without variables, so that its version can be checked and updated")
@@ -286,8 +297,8 @@ for name, config in configs.items():
         if settings.get("build"):
             broken("remove build, and use an image from a registry. The images it builds from aren't checked or updated")
         # Catches variables that aren't on the image's own line. Compose has already filled them in, so the result
-        # isn't in the file.
-        elif not variable_images and not re.search(rf"(?<=[\s\"']){re.escape(image)}(?!\$)", text):
+        # isn't in the file. No image name has a $, even an escaped one.
+        elif "$" in image or not variable_images and not re.search(rf"(?<=[\s\"']){re.escape(image)}(?!\$)", text):
             broken("write its image and version in full, without variables, so that it can be checked and updated")
         elif not pinned(image):
             broken("pin its image to an exact version, such as name:1.2.3, or by digest, such as name:latest@sha256:...")
@@ -423,8 +434,7 @@ for path in sorted(files):
         used = set(re.findall(r"datasourceUid:\s*[\"']?([\w-]+)", without_comments(path)))
     elif path.startswith(f"{PROVISIONING}/dashboards/") and path.endswith(".json"):
         try:
-            # Python accepts NaN and Infinity, which aren't JSON. int raises a ValueError for them.
-            dashboard = json.loads(Path(path).read_text(encoding="utf-8"), parse_constant=int)
+            dashboard = json.loads(Path(path).read_text(encoding="utf-8"), parse_constant=not_json)
         except ValueError as error:
             fail(path, f"It isn't valid JSON: {error}")
             continue
@@ -434,7 +444,10 @@ for path in sorted(files):
         elif uid in dashboards:
             fail(path, f"Change the uid {uid}, which {dashboards[uid]} already has")
         dashboards.setdefault(uid, path)
-        used = {str(uid) for uid in datasources(dashboard)}
+        sources = set(map(str, datasources(dashboard)))
+        used = sources - {"None", ""}
+        if used != sources:
+            fail(path, f"Give every datasource in it a uid, from {PROVISIONING}/datasources. At least one has none")
     else:
         continue
     # A dashboard can also let the viewer choose, with a variable.
