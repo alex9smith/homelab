@@ -7,6 +7,8 @@ Runs in CI. Run it locally with Python 3.11 or newer and Docker Compose, but not
 - cloudflared isn't started, and every variable from Komodo gets a dummy value.
 - Every network is internal, except one that only Traefik joins, so nothing else can reach the internet. An alert
   can't reach ntfy, whatever the rules do. Every request below goes through Traefik.
+- Docker picks the networks' subnets, so they can't clash with a real one. In the copy of Traefik's config, they replace
+  the real ingress network's subnet.
 """
 import base64
 import http.client
@@ -27,7 +29,10 @@ from pathlib import Path
 
 DOMAIN = "homelab.test"
 SOCKET = "/var/run/docker.sock"
-ROUTES = Path("stacks/ingress/traefik/dynamic")
+TRAEFIK = Path("stacks/ingress/traefik")
+ROUTES = TRAEFIK / "dynamic"
+# The ingress network's subnet, as Traefik's config has it. scripts/check-config.py checks that it is the right one.
+SUBNET = "172.31.255.0/24"
 PROVISIONING = Path("stacks/observability/grafana/provisioning")
 # The top-level keys that Grafana 13.4 reads in each folder's YAML files, from pkg/services/provisioning/*/types.go in
 # its source. It ignores any other key without an error.
@@ -293,6 +298,47 @@ def check_routes(client, hosts, rules):
     expect(len(loaded) == rules, f"The files in {ROUTES} have {rules} rules, but Traefik loaded {len(loaded)}: {loaded}")
 
 
+def copy_traefik_config(traefik, folder, subnets):
+    """Gives Traefik a copy of its config that accepts requests from this test's networks, instead of the real one."""
+    source = str(Path.cwd() / TRAEFIK)
+    mounts = [mount for mount in traefik["volumes"] if mount.get("source") == source]
+    expect(len(mounts) == 1, f"traefik doesn't mount {TRAEFIK} once. Change the test")
+    copy = Path(folder, "traefik")
+    changed = set()
+    for path in repo_files(TRAEFIK):
+        text, count = re.subn(
+            rf"(?m)^([ ]*- ){re.escape(SUBNET)}[ ]*$", lambda match: "\n".join(match[1] + subnet for subnet in subnets), path.read_text()
+        )
+        if count:
+            changed.add(path)
+        target = copy / path.relative_to(TRAEFIK)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text)
+    wanted = {TRAEFIK / "traefik.yml", ROUTES / "ingress-only.yml"}
+    expect(changed == wanted, f"{SUBNET} should be on a line of its own in {', '.join(map(str, sorted(wanted)))}, and nowhere else")
+    mounts[0]["source"] = str(copy)
+
+
+def probe(stack, service, host, forwarded):
+    """The status and body that a container on one of Traefik's networks gets for a hostname."""
+    headers = ["--header", f"Host: {host}.{DOMAIN}", "--header", f"X-Forwarded-For: {forwarded}"]
+    command = stack.command("exec", "-T", service, "wget", "-S", "-T", "5", "-O", "-", *headers, "http://ingress-traefik-1/")
+    result = subprocess.run(command, capture_output=True, text=True, env=stack.environment)
+    status = re.search(r"HTTP/1\.1 (\d+)", result.stderr)
+    expect(status, f"{service} got no answer from Traefik for {host}: {result.stderr.strip()}")
+    return status[1], result.stdout
+
+
+def check_ingress_only(_, stack, hosts, inside, outside, allowed):
+    """Requests from the ingress network get through, whatever address they forward. Those from an app's network don't."""
+    status, reply = probe(stack, inside, "whoami", "203.0.113.7")
+    expect(status == "200" and "X-Forwarded-For: 203.0.113.7" in reply, f"From the ingress network, whoami gave HTTP {status}: {reply[:500]}")
+    for service, network in outside.items():
+        for host in sorted(hosts):
+            status, _ = probe(stack, service, host, allowed)
+            expect(status == "403", f"A container on {network} got HTTP {status} from {host}, not 403, so it can skip Cloudflare Access")
+
+
 def check_whoami(client, token):
     reply = client.request("whoami", f"/{token}")
     expect("Hostname: " in reply and f"GET /{token} " in reply, f"The reply isn't from whoami: {reply[:500]}")
@@ -339,7 +385,7 @@ def check_logs(client, app, token):
     expect(token in lines, f"Loki has no line for {selector}. It has {client.request('grafana', LOKI_SERIES)}")
 
 
-def test(ingress, observability):
+def test(ingress, observability, folder):
     stacks = [ingress, observability]
     hosts, rules = read_routes()
     expected = read_provisioning()
@@ -347,15 +393,36 @@ def test(ingress, observability):
 
     for network in sorted({name for stack in stacks for name in stack.external}):
         run("docker", "network", "create", "--internal", network)
+    # Traefik also gets the only network that isn't internal, because Docker can't publish a port without one. Requests
+    # to that port come from its gateway.
+    published = f"{PREFIX}_published"
+    run("docker", "network", "create", published)
 
     # Never started: it would try to connect to Cloudflare.
-    services = ingress.config["services"]
-    ingress.config["services"] = {name: service for name, service in services.items() if "cloudflared" not in service["image"]}
-    # Traefik also gets the only network that isn't internal, because Docker can't publish a port without one.
-    traefik = ingress.config["services"]["traefik"]
-    ingress.config["networks"]["published"] = {}
+    services = {name: service for name, service in ingress.config["services"].items() if "cloudflared" not in service["image"]}
+    ingress.config["services"] = services
+    traefik = services["traefik"]
+    ingress.config["networks"]["published"] = {"name": published, "external": True}
     traefik["networks"]["published"] = {}
     traefik["ports"] = [{"target": 80, "host_ip": "127.0.0.1"}]
+
+    def subnets(network):
+        return [item["Subnet"] for item in json.loads(run("docker", "network", "inspect", network))[0]["IPAM"]["Config"]]
+
+    ingress_network = f"{PREFIX}_ingress"
+    allowed = subnets(ingress_network)
+    copy_traefik_config(traefik, folder, allowed + subnets(published))
+
+    # A container on each of Traefik's other networks, to send requests from there. Traefik's image has wget.
+    probes = {}
+    for key in list(traefik["networks"]):
+        if key != "published":
+            name = f"probe-{key.replace('_', '-')}"
+            services[name] = {"image": traefik["image"], "entrypoint": ["sleep", "3600"], "init": True, "networks": {key: None}}
+            probes[name] = ingress.config["networks"][key]["name"]
+    inside = next((name for name, network in probes.items() if network == ingress_network), None)
+    outside = {name: network for name, network in probes.items() if name != inside}
+    expect(inside and outside, "Traefik should be on the ingress network and at least one app's. Change the test")
 
     for stack in stacks:
         stack.pull()
@@ -379,6 +446,8 @@ def test(ingress, observability):
     wait("Traefik loaded every route", check_routes, hosts, rules)
     token = secrets.token_hex(8)
     wait("whoami answers through Traefik", check_whoami, token)
+    address = allowed[0].partition("/")[0].rpartition(".")[0] + ".5"
+    wait("only the ingress network can use Traefik", check_ingress_only, ingress, hosts, inside, outside, address)
     # Its first start sets up its database.
     wait("Grafana is up", Client.request, "grafana", "/api/health", seconds=120)
     for uid in expected["datasources"]:
@@ -440,7 +509,7 @@ def main():
         try:
             for name in ("ingress", "observability"):
                 stacks.append(Stack(name, folder))
-            test(*stacks)
+            test(*stacks, folder)
             passed = True
         except Failed as error:
             show_logs(stacks)

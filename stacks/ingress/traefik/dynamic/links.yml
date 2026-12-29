@@ -1,0 +1,12 @@
+# Linkwarden, whose stack is called linkwarden.
+http:
+  routers:
+    links:
+      rule: Host(`links.{{ env "DOMAIN" }}`)
+      entryPoints: [web]
+      service: links
+  services:
+    links:
+      loadBalancer:
+        servers:
+          - url: http://linkwarden-linkwarden-1:3000

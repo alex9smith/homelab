@@ -19,6 +19,8 @@ executions = [
 ]
 
 # Run by homelab CI after validation passes on main (see .github/workflows/validate.yml). Nothing else runs it.
+# The sync can't update a Procedure that is running, so a commit that changes this one fails its deploy once (see
+# "Deploying from GitHub" in docs/SETUP.md). Anything that changes with the apps goes in homelab-stacks instead.
 [[procedure]]
 name = "homelab-deploy"
 [procedure.config]
@@ -30,6 +32,20 @@ name = "Apply komodo/"
 executions = [
   { execution.type = "RunSync", execution.params.sync = "homelab" },
 ]
+[[procedure.config.stage]]
+name = "Redeploy changed homelab stacks"
+executions = [
+  { execution.type = "RunProcedure", execution.params.procedure = "homelab-stacks" },
+]
+
+# The second stage of homelab-deploy. It starts after the sync has finished, so it uses the newly synced pattern.
+[[procedure]]
+name = "homelab-stacks"
+[procedure.config]
+schedule_enabled = false
+# homelab-deploy fails with it and alerts instead, so a failure doesn't alert twice.
+failure_alert = false
+webhook_enabled = false
 [[procedure.config.stage]]
 name = "Redeploy changed homelab stacks"
 executions = [
@@ -102,7 +118,7 @@ executions = [
 # See "5. Add a job" in docs/ADDING-AN-APP.md.
 
 # Example container job: runs jobs/hello/compose.yaml every morning and exits.
-# It is never deployed, and it stays out of the homelab-deploy pattern. Each run pulls the repo first, so a change
+# It is never deployed, and it stays out of the homelab-stacks pattern. Each run pulls the repo first, so a change
 # to its compose file takes effect at the next run (see docs/DECISIONS.md).
 [[stack]]
 name = "job-hello"

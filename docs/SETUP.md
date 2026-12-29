@@ -22,6 +22,17 @@ How to set up everything in this repo, check that it works and keep it running. 
 
 The server needs Linux with Docker Engine and the Docker Compose plugin, version 2.24 or newer (`docker compose version`). Docker must start at boot: `systemctl is-enabled docker` prints `enabled`.
 
+Make Docker wait for the server's DNS settings at boot. On some systems, such as Debian with `allow-hotplug` in `/etc/network/interfaces`, Docker can start before DHCP has filled in `/etc/resolv.conf`. Its containers then can't look up outside names until they are restarted, though everything looks healthy. This takes effect at the next boot:
+
+```sh
+sudo mkdir -p /etc/systemd/system/docker.service.d
+sudo tee /etc/systemd/system/docker.service.d/wait-for-dns.conf <<'EOF'
+[Service]
+ExecStartPre=/bin/sh -c 'for i in $(seq 60); do grep -q "^nameserver" /etc/resolv.conf && exit 0; sleep 1; done; echo "No DNS server after 60 seconds, starting anyway"'
+EOF
+sudo systemctl daemon-reload
+```
+
 Do these in order. Each step links to its section below, and the [handover checklist](#handover-checklist) lists the checks that go with them.
 
 1. On your own machine, clone this repo and set up the [public guard](#public-guard), before you commit anything.
@@ -54,7 +65,7 @@ The hook blocks every commit until `.public-guard` exists. It reports matches by
 
 ## Checking changes locally
 
-`scripts/check-config.py` fails when files that have to change together disagree, such as a config file missing from `config_files`, an app missing from the `homelab-deploy` or `cd-poll` pattern or from the reserved subdomains, or a variable that a compose file needs and its Stack doesn't set. It also fails when a compose file breaks the rules in [ADDING-AN-APP.md](ADDING-AN-APP.md), such as a published port, an image without an exact version, or a Docker socket mount, or when a Grafana dashboard isn't valid JSON or refers to a datasource that isn't in this repo. CI runs it on every push and pull request. To run it before you push, you need Python 3.11 or newer and Docker Compose:
+`scripts/check-config.py` fails when files that have to change together disagree, such as a config file missing from `config_files`, an app missing from the `homelab-stacks` or `cd-poll` pattern or from the reserved subdomains, or a variable that a compose file needs and its Stack doesn't set. It also fails when a compose file breaks the rules in [ADDING-AN-APP.md](ADDING-AN-APP.md), such as a published port, an image without an exact version, or a Docker socket mount, or when a Grafana dashboard isn't valid JSON or refers to a datasource that isn't in this repo. CI runs it on every push and pull request. To run it before you push, you need Python 3.11 or newer and Docker Compose:
 
 ```sh
 python3 scripts/check-config.py
@@ -62,7 +73,7 @@ python3 scripts/check-config.py
 
 It only reads the repo, includes files you haven't committed yet, and never prints a value from your own environment or a `.env` file.
 
-`scripts/test-stacks.py` starts the `ingress` and `observability` stacks with dummy values, without cloudflared, and checks that the routes, dashboards, alert rules and logging work. CI runs it too, before a deploy or a Renovate merge. It needs the same tools, with Docker running, and takes under a minute once it has downloaded about 3 GB of images:
+`scripts/test-stacks.py` starts the `ingress` and `observability` stacks with dummy values, without cloudflared, and checks that the routes, dashboards, alert rules and logging work, and that Traefik refuses requests from the apps' networks. CI runs it too, before a deploy or a Renovate merge. It needs the same tools, with Docker running, and takes under a minute once it has downloaded about 3 GB of images:
 
 ```sh
 python3 scripts/test-stacks.py
@@ -244,11 +255,13 @@ Komodo can't redeploy itself, so Renovate opens a pull request for new Komodo an
 
 ## Deploying from GitHub
 
-Once this is set up, every push to `main` deploys, including Renovate's. After the checks in `.github/workflows/validate.yml` pass, its `deploy` job asks Komodo to run the `homelab-deploy` Procedure. That runs the `homelab` sync, then redeploys whichever of the stacks in this repo changed. Pull requests never deploy. Until this is set up, the job skips with a warning, and you run `homelab-deploy` in Komodo yourself after each push.
+Once this is set up, every push to `main` deploys, including Renovate's. After the checks in `.github/workflows/validate.yml` pass, its `deploy` job asks Komodo to run the `homelab-deploy` Procedure. That runs the `homelab` sync, then the `homelab-stacks` Procedure, which redeploys whichever of the stacks in this repo changed. Pull requests never deploy. Until this is set up, the job skips with a warning, and you run `homelab-deploy` in Komodo yourself after each push.
 
 This means that anyone who can push to `main` controls the server.
 
 The job waits for the Procedure to finish, and fails if it fails. The logs are on the Procedure's page in Komodo. Deploys run one at a time, and a push made during a deploy waits in a queue for it to finish. The Procedure always deploys the head of `main`, so a job whose commit is no longer the head skips, and the newest commit's own job deploys it. If the newest commit fails its checks, `homelab-deploy` doesn't run, so earlier commits that hadn't deployed yet wait too, until the next push or a manual run. Container jobs and the nightly backups still use the failing commit, because they pull `main` at each run. A manual run of `homelab-deploy` deploys the failing commit too, so fix it and push instead (see [docs/DECISIONS.md](DECISIONS.md)).
+
+A commit that changes `homelab-deploy` itself in `komodo/procedures.toml` fails its deploy once, because the sync can't update a Procedure while it is running. Its log says `Procedure busy` and `deploys held back`. To finish it, run the `homelab` sync from its page in Komodo, then run `homelab-deploy`.
 
 Do this once, after [setting up Komodo](#setting-up-komodo):
 
@@ -577,8 +590,16 @@ Docker starts every stack again at boot, not Komodo: every long-running service 
    sudo docker ps -a --format 'table {{.Names}}\t{{.Status}}'
    ```
 
-6. In Komodo, `home` is connected on the Servers page, and the `komodo`, `ingress`, `observability` and `nginx` stacks, and every app, are running and healthy. `job-hello` shows as down, as it always does between runs.
-7. `https://whoami.<domain>`, `https://nginx.<domain>` and `https://grafana.<domain>` load after an Access login, and Grafana's Apps overview dashboard shows logs from after the reboot.
+6. Check that containers can look up outside names. This prints an address:
+
+   ```sh
+   sudo docker exec komodo-periphery-1 getent hosts github.com
+   ```
+
+   If it prints nothing, Docker started before the server had its DNS settings. Check the `wait-for-dns.conf` file from [setting up from scratch](#setting-up-from-scratch), then reboot again.
+
+7. In Komodo, `home` is connected on the Servers page, and the `komodo`, `ingress`, `observability` and `nginx` stacks, and every app, are running and healthy. `job-hello` shows as down, as it always does between runs.
+8. `https://whoami.<domain>`, `https://nginx.<domain>` and `https://grafana.<domain>` load after an Access login, and Grafana's Apps overview dashboard shows logs from after the reboot.
 
 ## Checking for leaked secrets (A12)
 

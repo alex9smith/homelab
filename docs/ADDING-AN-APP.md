@@ -134,7 +134,7 @@ If the repo is private, also check that the GitHub token on Komodo's git account
    ```
 
 3. Create the secret variables in Komodo, as in section 2.
-4. In `komodo/procedures.toml`, add the stack name to the pattern in `homelab-deploy`, such as `"ingress, observability, nginx, my-app"`. Otherwise later changes to its compose file aren't deployed.
+4. In `komodo/procedures.toml`, add the stack name to the pattern in `homelab-stacks`, such as `"ingress, observability, nginx, my-app"`. Otherwise later changes to its compose file aren't deployed.
 5. Add the name to the reserved list in `terraform/cloudflare/variables.tf`, as in section 2.
 6. Commit and push. Once the checks pass, `homelab-deploy` deploys the app. Check that its stack is healthy in Komodo.
 
@@ -178,6 +178,8 @@ Do this after the app is running. The `ingress` stack can't deploy until the app
 
 4. Commit and push. `homelab-deploy` redeploys `ingress`, and every app is unreachable for a few seconds while it restarts. The app is then live at `my-app.<domain>` behind the Access login, with no change in Cloudflare.
 
+An app's containers can't reach other apps, or their own hostname, through Traefik: it answers 403 to anything that doesn't connect from the `ingress` network. Containers of the same app reach each other by service name.
+
 ## 5. Add a job
 
 A job is a Komodo Procedure with a schedule, which alerts when it fails. An app's jobs go in `komodo/apps/my-app.toml`, and jobs that belong to no app in `komodo/procedures.toml`. There are two kinds, with a working example of each.
@@ -205,7 +207,7 @@ Copy the `nginx-request` Action and Procedure from `komodo/apps/nginx.toml`. The
    - If it needs the app's database, list `my-app_default` under `networks` as `external: true`, and reach the database by its container name.
 2. Copy the `job-hello` Stack and Procedure from `komodo/procedures.toml`, and change the names, `run_directory` and `service`. Keep the stack name starting with `job-`, which the Grafana dashboard and the silence alert expect, and keep `deploy = false` and `send_alerts = false`.
 
-Don't add a job stack to the `homelab-deploy` pattern. That would start it on every deploy. Each run pulls the repo first, so changes to the compose file take effect at the next run.
+Don't add a job stack to the `homelab-stacks` pattern. That would start it on every deploy. Each run pulls the repo first, so changes to the compose file take effect at the next run.
 
 ## 6. Check its alerts
 
@@ -258,7 +260,7 @@ The steps are the same for both kinds of app, except where they say otherwise.
    Commit and push. `homelab-deploy` redeploys `ingress`, which cuts off every app for a few seconds. Check that `ingress` is healthy in Komodo, and that `https://my-app.<domain>` now gives Traefik's `404 page not found` after the Access login.
 3. **Second commit: the app.**
    - Delete `komodo/apps/my-app.toml`, which holds its Stack and any Actions and Procedures for its jobs.
-   - For a third-party app, delete `stacks/apps/my-app/`, and remove the name from the pattern in `homelab-deploy` in `komodo/procedures.toml`.
+   - For a third-party app, delete `stacks/apps/my-app/`, and remove the name from the pattern in `homelab-stacks` in `komodo/procedures.toml`.
    - For a first-party app, remove the name from the pattern in `cd-poll` in `komodo/procedures.toml`. If it was the last first-party app, leave the pattern as `""` and set `schedule_enabled = false`.
    - For each of its container jobs, delete `jobs/<name>/`. Their Stacks and Procedures are in `komodo/apps/my-app.toml`, or in `komodo/procedures.toml` if they were put there.
    - Delete `scripts/backup/my-app.sh`, if it has one.

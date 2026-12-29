@@ -1,5 +1,5 @@
 # Linkwarden, a third-party app with its compose file in this repo. Its subdomain is links, not the stack's name.
-# Its name is also in the homelab-deploy pattern in komodo/procedures.toml.
+# Its name is also in the homelab-stacks pattern in komodo/procedures.toml.
 [[stack]]
 name = "linkwarden"
 deploy = true

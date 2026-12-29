@@ -335,7 +335,7 @@ for name, config in configs.items():
 
 # 3. The Procedures that deploy stacks. A first-party app with deploy = false has been stopped on purpose.
 for procedure, expected, meaning in [
-    ("homelab-deploy", own - jobs - {"komodo"}, "every Stack from this repo except komodo and job-*"),
+    ("homelab-stacks", own - jobs - {"komodo"}, "every Stack from this repo except komodo and job-*"),
     ("cd-poll", {name for name in first_party if stacks[name].get("deploy")}, "every first-party app with deploy = true"),
 ]:
     pattern = {
@@ -355,6 +355,11 @@ for procedure, expected, meaning in [
             fail(PROCEDURES, "Set schedule_enabled = true in cd-poll, or first-party apps won't be deployed")
         if scheduled and not first_party and not unchecked:
             fail(PROCEDURES, "Set schedule_enabled = false in cd-poll, because there are no first-party apps")
+
+homelab_deploy = resources["procedure"]["homelab-deploy"]["config"]["stage"]
+runs = [execution["execution"]["params"].get("procedure") for stage in homelab_deploy for execution in stage["executions"]]
+if "homelab-stacks" not in runs:
+    fail(PROCEDURES, "Run homelab-stacks from homelab-deploy, after the sync, or changed stacks won't be deployed")
 
 # 4. Routes. An app's own route is added after its Stack and removed before it, so an app needs no route here.
 reserved = {name: TERRAFORM for name in apps}
@@ -391,6 +396,14 @@ for path in sorted(files):
 for network in sorted(traefik):
     if network.endswith("_default") and network.removesuffix("_default") not in stacks:
         fail("stacks/ingress/compose.yaml", f"Remove {network}: no Stack creates it, so ingress couldn't deploy")
+
+# Traefik trusts and accepts only the ingress network's subnet, which is written in three files.
+if configs.get("komodo"):
+    subnets = {item["subnet"] for item in configs["komodo"]["networks"]["ingress"]["ipam"]["config"]}
+    for path in ("stacks/ingress/traefik/traefik.yml", f"{ROUTES}/ingress-only.yml"):
+        ranges = set(re.findall(r"[\w.:]+/\d+\b", without_comments(path))) if path in files else set()
+        if ranges != subnets:
+            fail(path, f"Its only address range should be {listed(subnets)}, the ingress network's in stacks/komodo/compose.yaml")
 
 match = re.search(
     r'setintersection\(var\.existing_subdomains, \[([^\]]*)\].*?error_message\s*=\s*"([^"]*)"',

@@ -1,5 +1,5 @@
 # Example third-party app, with its compose file in this repo. See docs/ADDING-AN-APP.md.
-# Its name is also in the homelab-deploy pattern in komodo/procedures.toml.
+# Its name is also in the homelab-stacks pattern in komodo/procedures.toml.
 [[stack]]
 name = "nginx"
 deploy = true

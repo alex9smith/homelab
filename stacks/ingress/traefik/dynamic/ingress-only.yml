@@ -1,0 +1,10 @@
+# Applied to every route by the web entry point in traefik.yml. Traefik joins every app's network, so without this an app's
+# container could call it with another app's hostname and skip Cloudflare Access.
+http:
+  middlewares:
+    ingress-only:
+      ipAllowList:
+        # The ingress network's subnet, set in stacks/komodo/compose.yaml. cloudflared and Komodo Core connect from it.
+        # Don't add ipStrategy: it would check an address from X-Forwarded-For instead of the container that connects.
+        sourceRange:
+          - 172.31.255.0/24

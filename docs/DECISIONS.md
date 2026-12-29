@@ -14,7 +14,7 @@ The sync also declares itself, in `komodo/sync.toml`. In delete mode a sync that
 
 Periphery runs inside the `komodo` stack. A redeploy runs `docker compose up` inside the Periphery container, so replacing that container kills the command partway through and can leave Komodo down.
 
-The `komodo` stack is in `komodo/stacks-core.toml` with `deploy = false`, for status, logs and alerts only. It must stay out of the `homelab-deploy` pattern, and its images must not automerge in Renovate. Updates are applied by hand, as described in SETUP.md.
+The `komodo` stack is in `komodo/stacks-core.toml` with `deploy = false`, for status, logs and alerts only. It must stay out of the `homelab-stacks` pattern, and its images must not automerge in Renovate. Updates are applied by hand, as described in SETUP.md.
 
 ## 2026-12-20: the `komodo` stack creates the `ingress` network
 
@@ -134,7 +134,7 @@ Renovate also finds the actions in `.github/workflows/`, which are pinned to com
 ## 2026-12-22: how the scheduled jobs are set up
 
 - **The HTTP job's Action lives with its app.** The `nginx-request` Action is in `komodo/apps/nginx.toml` with its Procedure, rather than in a separate `actions.toml`, so each job is defined in one place. The host-wide container job is in `procedures.toml`, as planned.
-- **Container jobs aren't deployed.** `job-*` stacks have `deploy = false` and stay out of the `homelab-deploy` pattern. `BatchDeployStackIfChanged` would deploy a stack it has never deployed, which runs the job once and leaves an exited container. `RunStackService` pulls the repo before each run and Compose pulls a missing image, so changes to a job's compose file, including Renovate's, take effect at its next run. Its runs move the stack between down and running, so it has `send_alerts = false`, and failures alert through the Procedure.
+- **Container jobs aren't deployed.** `job-*` stacks have `deploy = false` and stay out of the `homelab-stacks` pattern. `BatchDeployStackIfChanged` would deploy a stack it has never deployed, which runs the job once and leaves an exited container. `RunStackService` pulls the repo before each run and Compose pulls a missing image, so changes to a job's compose file, including Renovate's, take effect at its next run. Its runs move the stack between down and running, so it has `send_alerts = false`, and failures alert through the Procedure.
 - **A failed run fails the Procedure.** Komodo v2.4.0 fails a `RunStackService` when `docker compose run` exits non-zero, and a Procedure fails, and alerts, when one of its executions fails. So U7's fallback isn't needed. This is from Komodo's source, and still needs a forced failure on the server to confirm it.
 - **The HTTP job sets `Host` through a custom client.** Actions run on Deno, whose `fetch` drops a `Host` header unless it comes from `Deno.createHttpClient({ allowHost: true })`, which is stable in the Deno 2.9.8 that Komodo 2.4.0 ships. Komodo Core reaches Traefik as `traefik` on the `ingress` network, the same name cloudflared uses. The Action's own failure alert is off, so a failure alerts once, from the Procedure.
 - **The domain comes from the `DOMAIN` variable.** Komodo v2.4.0 fills in variables in an Action's script and its `arguments`. The hostname is passed as an argument, `nginx.[[DOMAIN]]`, because arguments are safely quoted into the script, and because Komodo would treat any double square brackets in the script as a variable.
@@ -266,3 +266,22 @@ The compose file follows upstream's at v2.18.0, with each service given only the
 - **Meilisearch isn't backed up.** Linkwarden rebuilds the index from its database, but only after the links' `indexVersion` is cleared, which RESTORE.md covers. Tested by restoring both backups into empty folders.
 - **Its files are backed up while it runs.** The plan stops the stack for a files backup, which would send Komodo's alerts for the stack stopping and starting on many nights. Linkwarden writes each file once, and its database is dumped first, so the owner chose a copy without stopping. `backup_files_live` in `lib.sh` tries up to 3 times if a file changes while it is read, which GNU tar reports with its own exit status, then fails. A link deleted between the two copies is still in the dump, without its files. `backup_files` still stops the stack, for apps that need it.
 - **It isn't in the silence alert's quiet pattern.** Linkwarden and Postgres log next to nothing when nobody uses the app, but Meilisearch logs each healthcheck, every 30 seconds. So the alert means that Meilisearch or the log collection has stopped, not that the app has.
+
+## 2026-12-29: Traefik only accepts requests from the `ingress` network
+
+Traefik joins every app's network, so a compromised app container could have called it with the hostname of Komodo, Grafana or another app, and skipped Cloudflare Access. Traefik's own dashboard has no other login. An `ipAllowList` on the `web` entry point now covers every route, including the dashboard's, and allows only the `ingress` network's subnet.
+
+- **It checks the address that connects,** not `X-Forwarded-For`, which a container can set to anything. cloudflared and Komodo Core connect from the `ingress` network, so visitors and the HTTP jobs aren't affected.
+- **It fails closed.** If the middleware's file is missing, Traefik disables the routes instead of opening them.
+- **It doesn't protect against the containers on `ingress` itself:** cloudflared, whoami, Grafana and Komodo Core. An app can still be reached by the other containers in its own stack.
+- **The subnet is in three files,** which `scripts/check-config.py` compares.
+- **The stack test uses its own subnets.** `scripts/test-stacks.py` gives Traefik a copy of its config with the subnet replaced by those Docker picked for the test, so it can't clash with the real network. It checks that every hostname gives 403 from each app's network, even with a forwarded address from the `ingress` network, and that a request from `ingress` gets through with any forwarded address.
+
+## 2026-12-29: the list of stacks to deploy is in its own Procedure
+
+`homelab-deploy` held the pattern of stacks in its second stage. Komodo refuses to update a Procedure while it is running, and `homelab-deploy` is running when its first stage runs the sync, so every commit that added or removed an app failed with `Procedure busy`. The pattern is now in `homelab-stacks`, which the second stage runs with `RunProcedure`.
+
+- **From Komodo v2.4.0's source:** the parent waits for the nested run and fails if it fails. The nested Procedure is read from the database when its run starts, after the sync, so it has the new pattern. Only a running Procedure is busy, and `homelab-stacks` isn't running during the sync.
+- **One failure alerts once,** from `homelab-deploy`. `homelab-stacks` has `failure_alert = false`.
+- **`homelab-ci` still needs only Execute on `homelab-deploy`,** because stages run as Komodo's own procedure user.
+- **A commit that changes `homelab-deploy` itself still fails once,** including the one that made this change. SETUP.md says how to finish it.
