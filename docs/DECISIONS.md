@@ -298,3 +298,9 @@ The plan (D11) puts every service behind Cloudflare Access. The owner chose to l
 - **Some things are public.** Anyone can read a user's name and username at `/api/v1/public/users/<id>`, and a collection marked as public is public to the internet.
 - **Login attempts are only limited by the app,** to 3 in 10 seconds. From its source, all visitors probably share that limit, so someone guessing passwords could also keep the owner from logging in. This hasn't been confirmed. There is no rate limit in Cloudflare.
 - **The list's default is in the repo,** not in `terraform.tfvars`, so a change to it is reviewed. `-var 'apps_without_access=[]'` puts Access back for the time it takes to make a first account, which SETUP.md covers.
+
+## 2026-12-29: BentoPDF loads some of its tools from outside
+
+BentoPDF processes files in the browser and never uploads them, so its container only serves static files, and there is nothing to back up. Tested on 2.8.12: Office conversion uses only files from the container, but other tools make the browser download their code from `cdn.jsdelivr.net`, including merging, OCR and PDF to Markdown. OCR also gets a font from `rawcdn.githack.com`. Those tools don't work if the browser can't reach these sites. Serving that code from here would mean building our own image, so the published one is used as it is.
+
+Its healthcheck writes to nginx's access log every 30 seconds, so it isn't in the silence alert's quiet pattern.

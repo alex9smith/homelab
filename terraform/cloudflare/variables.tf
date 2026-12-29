@@ -36,8 +36,8 @@ variable "existing_subdomains" {
 
   # A Bypass application for one of these would make that app public.
   validation {
-    condition     = length(setintersection(var.existing_subdomains, ["komodo", "grafana", "traefik", "whoami", "nginx", "linkwarden", "links"])) == 0
-    error_message = "komodo, grafana, traefik, whoami, nginx, linkwarden and links are used by this server."
+    condition     = length(setintersection(var.existing_subdomains, ["komodo", "grafana", "traefik", "whoami", "nginx", "linkwarden", "links", "bentopdf"])) == 0
+    error_message = "komodo, grafana, traefik, whoami, nginx, linkwarden, links and bentopdf are used by this server."
   }
 }
 

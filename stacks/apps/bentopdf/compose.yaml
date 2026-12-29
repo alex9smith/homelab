@@ -1,0 +1,16 @@
+# BentoPDF, from https://github.com/alam00000/bentopdf/blob/v2.8.12/docker-compose.yml, with the same image from Docker Hub.
+# PDFs are processed in the browser and never sent to the server, so it has no data to keep.
+services:
+  bentopdf:
+    image: bentopdfteam/bentopdf-simple:2.8.12
+    restart: unless-stopped
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      # Each check adds a line to nginx's access log, so the silence alert works for this app even when nobody uses it.
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3

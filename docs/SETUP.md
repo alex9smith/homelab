@@ -91,7 +91,7 @@ In the Cloudflare dashboard:
 
 1. Open Zero Trust. If it asks, choose a team name and a plan. The Free plan is enough, but still asks for payment details.
 2. In Zero Trust > Integrations > Identity providers, check whether One-time PIN is listed.
-3. In DNS > Records, list the existing subdomains that are proxied (orange cloud). Terraform never changes their records, which take priority over its wildcard record. None may be called `komodo`, `grafana`, `traefik`, `whoami`, `nginx`, `linkwarden` or `links`. If there is already a record named `*`, stop and decide what to do with it, because `terraform apply` fails while it exists.
+3. In DNS > Records, list the existing subdomains that are proxied (orange cloud). Terraform never changes their records, which take priority over its wildcard record. None may be called `komodo`, `grafana`, `traefik`, `whoami`, `nginx`, `linkwarden`, `links` or `bentopdf`. If there is already a record named `*`, stop and decide what to do with it, because `terraform apply` fails while it exists.
 4. Create an API token with a short expiry, limited to this account and domain:
 
    | Scope   | Permission                 | Access |

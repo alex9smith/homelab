@@ -22,6 +22,7 @@ The stacks:
 | `observability` | socket-proxy, alloy, loki, grafana  | `homelab-deploy`                        |
 | `nginx`         | web, an example third-party app     | `homelab-deploy`                        |
 | `linkwarden`    | linkwarden, postgres, meilisearch   | `homelab-deploy`                        |
+| `bentopdf`      | bentopdf                            | `homelab-deploy`                        |
 | `job-hello`     | hello, an example container job     | Never: its Procedure runs it once a day |
 | First-party app | As in its repo                      | `cd-poll`                               |
 
