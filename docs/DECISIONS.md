@@ -265,6 +265,7 @@ The compose file follows upstream's at v2.18.0, with each service given only the
 - **Postgres stays on 16 and Meilisearch on 1.13.3,** as upstream has them. Renovate doesn't offer Postgres majors for this app, because a new major can't open the old data. Meilisearch updates never automerge: 1.14.0 refused to start on an index from 1.13.3.
 - **Meilisearch isn't backed up.** Linkwarden rebuilds the index from its database, but only after the links' `indexVersion` is cleared, which RESTORE.md covers. Tested by restoring both backups into empty folders.
 - **Its files are backed up while it runs.** The plan stops the stack for a files backup, which would send Komodo's alerts for the stack stopping and starting on many nights. Linkwarden writes each file once, and its database is dumped first, so the owner chose a copy without stopping. `backup_files_live` in `lib.sh` tries up to 3 times if a file changes while it is read, which GNU tar reports with its own exit status, then fails. A link deleted between the two copies is still in the dump, without its files. `backup_files` still stops the stack, for apps that need it.
+- **Sign-ups are off,** because it is going to be reachable without the Cloudflare Access login. Tested on v2.18.0: the admin can still add people, and no other route makes an account while no SSO provider or email is set up. SSO sign-ups have a setting of their own, `DISABLE_NEW_SSO_USERS`, so set that too if a provider is ever added.
 - **It isn't in the silence alert's quiet pattern.** Linkwarden and Postgres log next to nothing when nobody uses the app, but Meilisearch logs each healthcheck, every 30 seconds. So the alert means that Meilisearch or the log collection has stopped, not that the app has.
 
 ## 2026-12-29: Traefik only accepts requests from the `ingress` network
@@ -274,6 +275,8 @@ Traefik joins every app's network, so a compromised app container could have cal
 - **It checks the address that connects,** not `X-Forwarded-For`, which a container can set to anything. cloudflared and Komodo Core connect from the `ingress` network, so visitors and the HTTP jobs aren't affected.
 - **It fails closed.** If the middleware's file is missing, Traefik disables the routes instead of opening them.
 - **It doesn't protect against the containers on `ingress` itself:** cloudflared, whoami, Grafana and Komodo Core. An app can still be reached by the other containers in its own stack.
+- **It relies on Docker keeping bridge networks apart,** so that a container on an app's network can't connect from an `ingress` address.
+- **It only covers HTTP on `web`.** `scripts/check-config.py` fails if Traefik's config has another entry point, or a TCP or UDP route, which the allowlist doesn't check.
 - **The subnet is in three files,** which `scripts/check-config.py` compares.
 - **The stack test uses its own subnets.** `scripts/test-stacks.py` gives Traefik a copy of its config with the subnet replaced by those Docker picked for the test, so it can't clash with the real network. It checks that every hostname gives 403 from each app's network, even with a forwarded address from the `ingress` network, and that a request from `ingress` gets through with any forwarded address.
 

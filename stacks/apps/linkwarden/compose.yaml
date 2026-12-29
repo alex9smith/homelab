@@ -18,6 +18,9 @@ services:
       AUTH_SECRET: ${AUTH_SECRET:?}
       # Without this key, the app doesn't use Meilisearch. It looks for it at http://meilisearch:7700 by default.
       MEILI_MASTER_KEY: ${MEILI_MASTER_KEY:?}
+      # Only exactly "true" turns sign-ups off. The admin can still add people (see "Linkwarden's accounts" in
+      # docs/SETUP.md).
+      NEXT_PUBLIC_DISABLE_REGISTRATION: "true"
       # Leave ALLOW_PRIVATE_NETWORK_ACCESS, PROXY and PLAYWRIGHT_WS_URL unset. Each weakens the check that stops a saved
       # link from reaching other containers or the home network.
     volumes:

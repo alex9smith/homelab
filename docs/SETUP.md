@@ -261,7 +261,7 @@ This means that anyone who can push to `main` controls the server.
 
 The job waits for the Procedure to finish, and fails if it fails. The logs are on the Procedure's page in Komodo. Deploys run one at a time, and a push made during a deploy waits in a queue for it to finish. The Procedure always deploys the head of `main`, so a job whose commit is no longer the head skips, and the newest commit's own job deploys it. If the newest commit fails its checks, `homelab-deploy` doesn't run, so earlier commits that hadn't deployed yet wait too, until the next push or a manual run. Container jobs and the nightly backups still use the failing commit, because they pull `main` at each run. A manual run of `homelab-deploy` deploys the failing commit too, so fix it and push instead (see [docs/DECISIONS.md](DECISIONS.md)).
 
-A commit that changes `homelab-deploy` itself in `komodo/procedures.toml` fails its deploy once, because the sync can't update a Procedure while it is running. Its log says `Procedure busy` and `deploys held back`. To finish it, run the `homelab` sync from its page in Komodo, then run `homelab-deploy`.
+A commit that changes `homelab-deploy` itself in `komodo/procedures.toml` fails its deploy once, because the sync can't update a Procedure while it is running. The `homelab` sync's log says `Procedure busy`, and also `deploys held back` if a stack was due to deploy. To finish it, run the `homelab` sync from its page in Komodo, then run `homelab-deploy`. If the commit changed only a stack's `environment`, neither run deploys that stack, so deploy it from its page. Keep changes to `homelab-deploy` in a commit of their own to avoid that.
 
 Do this once, after [setting up Komodo](#setting-up-komodo):
 
@@ -564,6 +564,13 @@ git push
 ```
 
 The revert deploys like any other push. Renovate offers the same update again on its next run. To hold it back until a fixed version is out, add a rule to `packageRules` in `renovate.json`, such as `{ "matchPackageNames": ["nginx"], "allowedVersions": "<1.31.0" }`, and remove it later.
+
+### Linkwarden's accounts
+
+Sign-ups are off, set by `NEXT_PUBLIC_DISABLE_REGISTRATION` in `stacks/apps/linkwarden/compose.yaml`. The first account made is the admin.
+
+- **To add another person,** log in as the admin, open the profile menu, then Server Administration, and click the + button. Fill in a display name, a username and a password, and click Create User. They log in with that username and password, and should change the password in their settings, because the admin knows it.
+- **On a rebuild without a backup to restore,** there is no admin, so the first account needs sign-ups on. Whoever signs up first becomes the admin, so do this only while `links` is behind the Cloudflare Access login. Set the variable to `"false"` and push, create your account at `https://links.<domain>/register`, then set it back to `"true"` and push. Restoring the database brings the accounts back, so it doesn't need this.
 
 ## After a reboot (A11)
 

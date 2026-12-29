@@ -357,9 +357,13 @@ for procedure, expected, meaning in [
             fail(PROCEDURES, "Set schedule_enabled = false in cd-poll, because there are no first-party apps")
 
 homelab_deploy = resources["procedure"]["homelab-deploy"]["config"]["stage"]
-runs = [execution["execution"]["params"].get("procedure") for stage in homelab_deploy for execution in stage["executions"]]
-if "homelab-stacks" not in runs:
-    fail(PROCEDURES, "Run homelab-stacks from homelab-deploy, after the sync, or changed stacks won't be deployed")
+sync_stages, stacks_stages = (
+    [number for number, stage in enumerate(homelab_deploy) if any(item["execution"]["params"].get(key) == name for item in stage["executions"])]
+    for key, name in [("sync", "homelab"), ("procedure", "homelab-stacks")]
+)
+# The executions of one stage run at the same time, so it has to be a later stage.
+if not sync_stages or not stacks_stages or min(stacks_stages) <= max(sync_stages):
+    fail(PROCEDURES, "In homelab-deploy, run homelab-stacks in a later stage than the homelab sync, or changed stacks won't be deployed")
 
 # 4. Routes. An app's own route is added after its Stack and removed before it, so an app needs no route here.
 reserved = {name: TERRAFORM for name in apps}
@@ -373,6 +377,12 @@ for path in sorted(files):
     if dirname(path) != ROUTES:
         continue
     text = without_comments(path)
+    # The allowlist in ingress-only.yml only covers HTTP requests to web. Traefik ignores the case of these names.
+    if re.search(r"(?im)^(?:[\"']?(?:tcp|udp)[\"']?\s*:|\s*\[+\s*(?:tcp|udp)\b)", text):
+        fail(path, "Remove its tcp or udp section. The ingress-only allowlist doesn't cover it, so apps could reach it")
+    for value in re.findall(r"(?i)\bentryPoints[\"']?\s*[:=]\s*(\[[^\]]*\]|(?:-\s*\S+\s*)+|\S+)", text):
+        if set(re.findall(r"[\w-]*\w", value)) != {"web"}:
+            fail(path, "Use only the web entry point, which the ingress-only allowlist covers")
     if not re.search(r"\brule\b", text):
         continue
     route = basename(path).rsplit(".", 1)[0]
@@ -396,6 +406,10 @@ for path in sorted(files):
 for network in sorted(traefik):
     if network.endswith("_default") and network.removesuffix("_default") not in stacks:
         fail("stacks/ingress/compose.yaml", f"Remove {network}: no Stack creates it, so ingress couldn't deploy")
+
+entry_points = re.search(r"(?m)^entryPoints:[ ]*\n((?:[ ]+.*\n|[ ]*\n)*)", without_comments("stacks/ingress/traefik/traefik.yml"))
+if not entry_points or re.findall(r"(?m)^  (\S+):", entry_points[1]) != ["web"]:
+    fail("stacks/ingress/traefik/traefik.yml", "Define web as the only entry point. The ingress-only allowlist covers no other")
 
 # Traefik trusts and accepts only the ingress network's subnet, which is written in three files.
 if configs.get("komodo"):
