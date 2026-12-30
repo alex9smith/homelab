@@ -70,10 +70,10 @@ groups:
               queryType: instant
               # Finds apps that logged in the last 24 hours but not in the last 30 minutes. Jobs run and exit, so they
               # are left out. So are apps that only log when they are used, which would fire every night: ingress
-              # (Traefik's access log) and nginx. To leave out another, add it to the pattern: app!~"job-.+|...|<app>"
+              # (Traefik's access log), nginx and ntfy-to-telegram. To leave out another, add it to the pattern: app!~"job-.+|...|<app>"
               # Komodo's alerts still cover these apps' containers stopping (see docs/DECISIONS.md).
               expr: >-
-                sum by (app) (count_over_time({app=~".+", app!~"job-.+|ingress|nginx"}[24h]))
+                sum by (app) (count_over_time({app=~".+", app!~"job-.+|ingress|nginx|ntfy-to-telegram"}[24h]))
                 unless
                 sum by (app) (count_over_time({app=~".+"}[30m]))
           - refId: B

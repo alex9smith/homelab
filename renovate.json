@@ -67,6 +67,14 @@
       ]
     },
     {
+      "description": [
+        "The owner's own image, which only has the latest tag, so its updates are new digests. They merge like any other digest update.",
+        "Renovate has no release dates for GHCR images, and would never offer them while waiting a day for one."
+      ],
+      "matchPackageNames": ["ghcr.io/alex9smith/ntfy-to-telegram"],
+      "minimumReleaseAge": "0 days"
+    },
+    {
       "description": ["Meilisearch stays on the version in Linkwarden's docker-compose.yml, so its updates aren't offered. Linkwarden's pull requests say to check it."],
       "matchPackageNames": ["getmeili/meilisearch"],
       "matchFileNames": ["stacks/apps/linkwarden/**"],

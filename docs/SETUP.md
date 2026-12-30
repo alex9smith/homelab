@@ -38,7 +38,7 @@ Do these in order. Each step links to its section below, and the [handover check
 1. On your own machine, clone this repo and set up the [public guard](#public-guard), before you commit anything.
 2. [Set up Cloudflare](#setting-up-cloudflare) with Terraform, from your own machine.
 3. Make the ntfy topic, add it to `.public-guard` and subscribe to it on your phone: steps 1, 2 and 4 of [setting up alerts](#setting-up-alerts). Komodo needs the topic in step 9 of setting up Komodo.
-4. On the server, [set up Komodo](#setting-up-komodo). Its first sync deploys `ingress`, `observability` and the apps in `komodo/apps/`, and adds the jobs, backups and alerter.
+4. On the server, [set up Komodo](#setting-up-komodo). Its first sync deploys `ingress`, `observability`, `ntfy-to-telegram` and the apps in `komodo/apps/`, and adds the jobs, backups and alerter.
 5. [Set up deploying from GitHub](#deploying-from-github), including the Renovate app.
 6. [Protect the repo](#protecting-the-repo) with GitHub's rulesets and Actions settings.
 7. Finish [setting up alerts](#setting-up-alerts), from step 5.
@@ -211,7 +211,9 @@ This is done by hand, once, after [setting up Cloudflare](#setting-up-cloudflare
    | `DOMAIN`                 | No     | The domain, without a subdomain                                                                           |
    | `TUNNEL_TOKEN`           | Yes    | From `terraform output -raw tunnel_token`                                                                 |
    | `GRAFANA_ADMIN_PASSWORD` | Yes    | Generated with `openssl rand -hex 32` and saved in a password manager. Only used on Grafana's first start |
-   | `NTFY_TOPIC`             | Yes    | The ntfy topic for alerts. See [Setting up alerts](#setting-up-alerts)                                   |
+   | `NTFY_TOPIC`             | Yes    | The ntfy topic for alerts. See [Setting up alerts](#setting-up-alerts)                                    |
+   | `TELEGRAM_BOT_TOKEN`     | Yes    | The Telegram bot's token. See [Forwarding to Telegram](#forwarding-to-telegram)                           |
+   | `TELEGRAM_CHAT_ID`       | Yes    | The Telegram chat to send to. See [Forwarding to Telegram](#forwarding-to-telegram)                       |
 
    Every user can read the values of variables that aren't secret, including the `homelab-ci` user whose key is in GitHub. Turn on Secret for anything else that identifies the setup. `DOMAIN` can stay as it is, because the deploy job already has Komodo's URL.
 
@@ -219,7 +221,7 @@ This is done by hand, once, after [setting up Cloudflare](#setting-up-cloudflare
     - Account `alex9smith`, repo `alex9smith/homelab`, branch `main`, resource path `komodo`.
     - Turn on Delete Unmatched Resources. Leave Managed, Sync Variables and Sync User Groups off, because this repo is public.
     - Don't add its webhook to GitHub.
-11. Execute the sync. It adds the `komodo` stack, the [scheduled jobs](#scheduled-jobs), the [backups](#backups) and the [alerter](#alerts), deploys `ingress`, `observability` and the apps in `komodo/apps/`, and deletes the unused default builder. On a new or rebuilt server, `ingress` usually fails on this first sync, because it joins the networks of the apps in `komodo/apps/`, such as `nginx`, and those may not exist yet: the sync starts every stack at the same time. Run the sync again once the apps are running, and `ingress` deploys. Later syncs don't need this, because the apps' networks already exist.
+11. Execute the sync. It adds the `komodo` stack, the [scheduled jobs](#scheduled-jobs), the [backups](#backups) and the [alerter](#alerts), deploys `ingress`, `observability`, `ntfy-to-telegram` and the apps in `komodo/apps/`, and deletes the unused default builder. On a new or rebuilt server, `ingress` usually fails on this first sync, because it joins the networks of the apps in `komodo/apps/`, such as `nginx`, and those may not exist yet: the sync starts every stack at the same time. Run the sync again once the apps are running, and `ingress` deploys. Later syncs don't need this, because the apps' networks already exist.
 12. Check ingress:
     - `https://whoami.<domain>` and `https://komodo.<domain>` load after an Access login. From now on, use that Komodo URL instead of the SSH tunnel.
     - `https://nginx.<domain>` shows nginx's welcome page after an Access login.
@@ -426,6 +428,23 @@ About 3 to 5 minutes after it starts, a notification says `job-error-test` logge
 
 The silence alert isn't part of these tests. It fires 35 to 40 minutes after an app's last line (see [docs/DECISIONS.md](DECISIONS.md)).
 
+### Forwarding to Telegram
+
+The `ntfy-to-telegram` stack runs [ntfy-to-telegram](https://github.com/alex9smith/ntfy-to-telegram), which accepts messages like ntfy does and forwards them to Telegram. Nothing sends to it yet: alerts still go to ntfy.sh. It is only for services on this server, so it has no port, route or hostname. Containers on the `ingress` network reach it at `http://ntfy-to-telegram:8080/<topic>`, and it refuses every topic except the one in `NTFY_TOPIC`.
+
+1. If you don't have a bot token and chat ID, get them as in steps 1 and 2 of [its README](https://github.com/alex9smith/ntfy-to-telegram#running-it). Keep them in a password manager, and add both to `.public-guard` in your clone.
+2. In Komodo, under Settings > Variables, create `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID`, and turn on Secret for both. Do this before you push the commit that adds the stack, because Komodo leaves a missing variable as written. `NTFY_TOPIC` has to exist too, from [setting up alerts](#setting-up-alerts).
+3. Push, and check in Komodo that the `ntfy-to-telegram` stack is running and healthy.
+4. On the server, send a test message from a throwaway container on the `ingress` network. The service's own image has no shell or curl. Paste the topic when it asks. It isn't shown, and doesn't go in the shell history:
+
+   ```sh
+   sudo docker run --rm -it --network ingress alpine:3.25.1@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e sh -c 'read -rsp "Topic: " topic; echo; wget -q -O /dev/null --post-data "Test from the server" "http://ntfy-to-telegram:8080/$topic" && echo Sent'
+   ```
+
+   It prints `Sent`, and the message arrives in Telegram. An error with `403` means the topic is wrong, and `502` means Telegram couldn't be reached or refused the message: the stack's log in Komodo says why.
+
+The service reads these variables only when it starts, so deploy the stack from its page in Komodo whenever one of them changes.
+
 ### Replacing ntfy
 
 The ntfy server's URL is written in exactly two places, which also fill in the topic. To move to another service, change both:
@@ -521,14 +540,16 @@ Turn on Secret for every variable except those marked No below. Komodo hides sec
 
 These exist on every install. The last two exist only while you test an alert.
 
-| Variable                 | Secret | Value                                                                             | Used in                                                                                                                            |
-| ------------------------ | ------ | --------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| `DOMAIN`                 | No     | The domain, without a subdomain                                                   | `komodo/stacks-core.toml` (Traefik's routes, Grafana's URL), `komodo/apps/nginx.toml` (the HTTP job), apps' URLs in `komodo/apps/` |
-| `TUNNEL_TOKEN`           | Yes    | `terraform output -raw tunnel_token`                                              | `komodo/stacks-core.toml`, for cloudflared in the `ingress` stack                                                                  |
-| `GRAFANA_ADMIN_PASSWORD` | Yes    | Generated. Only used on Grafana's first start                                     | `komodo/stacks-core.toml`, for Grafana in the `observability` stack                                                                |
-| `NTFY_TOPIC`             | Yes    | The ntfy topic, from [setting up alerts](#setting-up-alerts)                      | `komodo/alerters.toml` (Komodo's alerter), `komodo/stacks-core.toml` (Grafana's contact point)                                     |
-| `JOBS_FORCE_FAIL`        | No     | `true` to [test the jobs' alert](#testing-the-failure-alert)                      | `komodo/procedures.toml` (`job-hello`), `komodo/apps/nginx.toml` (`nginx-request`)                                                 |
-| `BACKUP_FORCE_FAIL`      | No     | `true` or `empty` to [test the backups' alert](#testing-the-backup-failure-alert) | `komodo/procedures.toml` (the `homelab-scripts` Repo)                                                                              |
+| Variable                 | Secret | Value                                                                             | Used in                                                                                                                                  |
+| ------------------------ | ------ | --------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `DOMAIN`                 | No     | The domain, without a subdomain                                                   | `komodo/stacks-core.toml` (Traefik's routes, Grafana's URL), `komodo/apps/nginx.toml` (the HTTP job), apps' URLs in `komodo/apps/`       |
+| `TUNNEL_TOKEN`           | Yes    | `terraform output -raw tunnel_token`                                              | `komodo/stacks-core.toml`, for cloudflared in the `ingress` stack                                                                        |
+| `GRAFANA_ADMIN_PASSWORD` | Yes    | Generated. Only used on Grafana's first start                                     | `komodo/stacks-core.toml`, for Grafana in the `observability` stack                                                                      |
+| `NTFY_TOPIC`             | Yes    | The ntfy topic, from [setting up alerts](#setting-up-alerts)                      | `komodo/alerters.toml` (Komodo's alerter), `komodo/stacks-core.toml` (Grafana's contact point, and the topic `ntfy-to-telegram` accepts) |
+| `TELEGRAM_BOT_TOKEN`     | Yes    | The bot's token, from [forwarding to Telegram](#forwarding-to-telegram)           | `komodo/stacks-core.toml`, for the `ntfy-to-telegram` stack                                                                              |
+| `TELEGRAM_CHAT_ID`       | Yes    | The chat to send to, from [forwarding to Telegram](#forwarding-to-telegram)       | `komodo/stacks-core.toml`, for the `ntfy-to-telegram` stack                                                                              |
+| `JOBS_FORCE_FAIL`        | No     | `true` to [test the jobs' alert](#testing-the-failure-alert)                      | `komodo/procedures.toml` (`job-hello`), `komodo/apps/nginx.toml` (`nginx-request`)                                                       |
+| `BACKUP_FORCE_FAIL`      | No     | `true` or `empty` to [test the backups' alert](#testing-the-backup-failure-alert) | `komodo/procedures.toml` (the `homelab-scripts` Repo)                                                                                    |
 
 ### Each app's variables
 
@@ -613,7 +634,7 @@ Docker starts every stack again at boot, not Komodo: every long-running service 
 
    If it prints nothing, Docker started before the server had its DNS settings. Check the `wait-for-dns.conf` file from [setting up from scratch](#setting-up-from-scratch), then reboot again.
 
-7. In Komodo, `home` is connected on the Servers page, and the `komodo`, `ingress`, `observability` and `nginx` stacks, and every app, are running and healthy. `job-hello` shows as down, as it always does between runs.
+7. In Komodo, `home` is connected on the Servers page, and the `komodo`, `ingress`, `observability`, `ntfy-to-telegram` and `nginx` stacks, and every app, are running and healthy. `job-hello` shows as down, as it always does between runs.
 8. `https://whoami.<domain>`, `https://nginx.<domain>` and `https://grafana.<domain>` load after an Access login, and Grafana's Apps overview dashboard shows logs from after the reboot.
 
 ## Checking for leaked secrets (A12)
@@ -627,6 +648,7 @@ Loki and Grafana both log every search, and Alloy sends those logs back to Loki.
 Check these, from your password manager, `/etc/komodo/env/core.env` and Komodo:
 
 - `NTFY_TOPIC`
+- `TELEGRAM_BOT_TOKEN`
 - `TUNNEL_TOKEN`
 - `GRAFANA_ADMIN_PASSWORD`
 - `KOMODO_DATABASE_PASSWORD`, `KOMODO_INIT_ADMIN_PASSWORD` and `KOMODO_WEBHOOK_SECRET`
@@ -666,6 +688,7 @@ Setup:
 - [ ] [Deploying from GitHub](#deploying-from-github), steps 1 to 6: Terraform applied again, `homelab-ci` created with Execute on `homelab-deploy` only, the `production` environment limited to `main` with its secrets, a `deploy` run that passes, and the Renovate app installed on this repo only.
 - [ ] [Protecting the repo](#protecting-the-repo): both `main` rulesets, approval for external contributors' workflows, and the checks under "What deploys".
 - [ ] [Alerts](#setting-up-alerts), steps 1 to 10: Test Alerter arrives on your phone, Grafana lists the `ntfy` contact point, and the dashboards show logs with Grafana's bundled Loki datasource.
+- [ ] [Forwarding to Telegram](#forwarding-to-telegram), steps 1 to 4: the test message arrives in Telegram.
 - [ ] [Backups](#setting-up-backups), steps 1 to 4: `/srv/backups` is readable by root only, and both backup Procedures run without errors.
 - [ ] A reminder to renew the Access service token and `homelab-ci`'s API key before they expire, a year after they were made.
 
