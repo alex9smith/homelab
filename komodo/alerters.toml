@@ -1,14 +1,15 @@
-# Sends Komodo's alerts to ntfy. This is one of the two places the ntfy URL is defined. The other is Grafana's
-# contact point, and "Replacing ntfy" in docs/SETUP.md lists both.
+# Sends Komodo's alerts to the ntfy-to-telegram stack, which accepts ntfy messages and forwards them to Telegram. This
+# is one of the two places its URL is defined. The other is Grafana's contact point, and "Replacing ntfy" in
+# docs/SETUP.md lists both.
 #
 # The topic is the NTFY_TOPIC secret variable, created in Komodo's UI only, never in this repo. Komodo fills it in
-# each time it sends an alert, and hides the URL in its logs. Anyone who knows the topic can read the alerts.
+# each time it sends an alert, and hides the URL in its logs. The service refuses any other topic.
 [[alerter]]
 name = "ntfy"
 [alerter.config]
 enabled = true
 endpoint.type = "Ntfy"
-endpoint.params.url = "https://ntfy.sh/[[NTFY_TOPIC]]"
+endpoint.params.url = "http://ntfy-to-telegram:8080/[[NTFY_TOPIC]]"
 # Komodo has no alert of its own for a failed deploy or sync. Deploys and syncs run in Procedures (homelab-deploy,
 # cd-poll), so they alert as a failed Procedure, as do the jobs and backups. See docs/DECISIONS.md.
 alert_types = [

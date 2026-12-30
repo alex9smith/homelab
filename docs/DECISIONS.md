@@ -109,7 +109,7 @@ By default, Komodo also lets every user create resources, with Write and Execute
 
 Renovate only knows release dates for Docker Hub images. By default it holds back any update without a date, so it would never offer Komodo or FerretDB updates, which are on GHCR. Their rule sets `minimumReleaseAge` to `0 days`. They never automerge, so a pull request opens as soon as a version is out, and the owner decides when to merge it.
 
-Other GHCR images keep the 1-day wait, so Renovate never offers their updates. ADDING-AN-APP.md says how to handle a third-party app with one.
+Other GHCR images keep the 1-day wait, so Renovate never offers their updates unless they get a rule too. Updated 2026-12-30: zizmor, Linkwarden and `ntfy-to-telegram` have one, and `ntfy-to-telegram`'s updates automerge (see its entry below). ADDING-AN-APP.md says how to handle a third-party app with one.
 
 ## 2026-12-21: how Renovate reads FerretDB's Postgres tags
 
@@ -157,6 +157,8 @@ Renovate also finds the actions in `.github/workflows/`, which are pinned to com
 - **Komodo's compose file didn't need changing.** It has mounted `<BACKUP_ROOT>` and `<DATA_ROOT>` into Periphery at the same paths, and `<BACKUP_ROOT>/komodo` into Core, since setup.
 
 ## 2026-12-22: how the alerts are set up
+
+Updated 2026-12-30: alerts now go to `ntfy-to-telegram` instead of ntfy.sh. What this entry says about the URL, ntfy seeing the domain, and the topic letting people read alerts no longer applies. See [the newer entry](#2026-12-30-ntfy-to-telegram-is-an-internal-core-stack).
 
 - **Komodo's alerter is in the sync's files, and the topic isn't.** `komodo/alerters.toml` declares the `ntfy` alerter, with Komodo's Ntfy endpoint type, so U9's fallback isn't needed. Its URL is `https://ntfy.sh/[[NTFY_TOPIC]]`. Komodo v2.4.0 fills in variables and secrets in an alerter's URL each time it sends, and keeps the URL encrypted and redacted in its logs, which its docs recommend for exactly this. `NTFY_TOPIC` is a secret variable, created in the UI like the others.
 - **Komodo has no alert type for a failed deploy or sync.** Deploys and syncs reach the server through `homelab-deploy` and `cd-poll`, so they alert as `ProcedureFailed`, as the jobs and backups do. A deploy or sync started by hand from the UI that fails doesn't alert, and its page shows the failure. The alerter sends stack state changes and failed healthchecks, failed Procedures and Actions, the server or its Docker being unreachable, and memory and disk usage. It leaves out CPU, which spikes during image pulls, image update notices, because Renovate handles updates, sync pending notices, because `homelab-deploy` applies every push to `main` anyway, and version mismatches, because Komodo's two images are updated together by hand.
@@ -209,7 +211,7 @@ The plan's "known test secret value" is read as the real secrets, checked in par
 | U7  | Fallback not needed, from Komodo's source: a failed `RunStackService` fails its Procedure. Still to confirm on the server with A7.                                         |
 | U8  | Field names follow Komodo v2.4.0. Managed mode is replaced by delete mode, as above. The first sync shows any field Komodo rejects.                                       |
 | U9  | Fallback not needed: Komodo has an Ntfy endpoint type.                                                                                                                   |
-| U10 | Applied for Komodo's and FerretDB's GHCR images, which have `minimumReleaseAge` set to `0 days` and never automerge. ADDING-AN-APP.md says how to handle other GHCR images. |
+| U10 | Applied for Komodo's and FerretDB's GHCR images, which have `minimumReleaseAge` set to `0 days` and never automerge. Others have been added since (see the 2026-12-21 entry on GHCR images). |
 
 ## 2026-12-22: the setup and running instructions are in SETUP.md, not the README
 
@@ -250,10 +252,10 @@ Renovate merges most updates to Traefik, whoami, Loki, Alloy, the socket proxy a
 
 - **What it checks:** `loki -verify-config` and `alloy validate` pass. Traefik has loaded the hostname of every route file and reports no errors, and a request to whoami's hostname reaches whoami. Grafana can query Loki, and has every dashboard, alert rule, contact point and the notification policy from the files. Each alert rule's queries run without an error. A line from Traefik's access log reaches Loki through the socket proxy and Alloy, with the right labels.
 - **The names it expects come from the files,** so a new app, dashboard or alert rule needs no change to the test. Grafana ignores a mistyped key, such as `group:` for `groups:`, so the test only accepts the top-level keys that Grafana 13.4 reads, and Grafana has to load exactly the rules, contact points and templates in the files. The test reads YAML without a library, so it also fails on a style that the files don't use, such as `- {uid: a}`. Apps aren't started, only their empty networks, so their routes have to load but not answer.
-- **Nothing can reach ntfy.** Every network in the test is internal, which gives a container no way out, except one that only Traefik joins to publish its port on `127.0.0.1`. The test makes every request through Traefik, with an app's hostname, so it also covers Grafana's own route.
+- **No alert can be delivered.** Every network in the test is internal, which gives a container no way out, except one that only Traefik joins to publish its port on `127.0.0.1`. The test makes every request through Traefik, with an app's hostname, so it also covers Grafana's own route.
 - **It can't touch the real stacks.** The test changes a copy of the compose files, as Docker Compose resolves them: it renames the networks, volumes and containers, and adds the real container names, such as `ingress-whoami-1`, as network aliases for the routes. It stops with an error if a service mounts a folder from outside the repo, apart from the Docker socket.
 - **Alert rules are run through Grafana's API,** with the queries that Grafana loaded, because waiting for their own schedule could take 5 minutes.
-- **Not checked:** cloudflared, which is never started, so its updates still merge after only the other checks. Nor are the apps' own images, Komodo, the queries in the dashboards, or whether ntfy accepts a notification.
+- **Not checked:** cloudflared, which is never started, so its updates still merge after only the other checks. Nor are the apps' own images, Komodo, the queries in the dashboards, or whether a notification arrives.
 
 The first run found that `socket-proxy` couldn't start. It had `user: root`, but its image has no `/etc/passwd`, and Docker 27.4 refuses a user name it can't look up. It is now `user: "0"`, the same user by number.
 
@@ -321,11 +323,16 @@ Its healthcheck writes to nginx's access log every 30 seconds, so it isn't in th
 
 ## 2026-12-30: `ntfy-to-telegram` is an internal core stack
 
-It accepts messages like ntfy does and forwards them to Telegram, and will replace ntfy.sh for alerts (D12). It is only for services on this server to send notifications, and **must not be reachable from outside**: don't give it a published port, a Traefik route or a hostname, even for a test. The tunnel only forwards to Traefik, which only routes what is in its own files, so without a route there is no way in. `scripts/check-config.py` refuses a published port, but wouldn't refuse a route.
+It accepts messages like ntfy does and forwards them to Telegram, and replaces ntfy.sh for alerts from Komodo and Grafana (D12). It is only for services on this server to send notifications, and **must not be reachable from outside**: don't give it a published port, a Traefik route or a hostname, even for a test. The tunnel only forwards to Traefik, which only routes what is in its own files, so without a route there is no way in. `scripts/check-config.py` refuses a published port, but wouldn't refuse a route.
 
 - **It is on `ingress`, not behind Traefik like an app.** Komodo Core and Grafana are both on that network, so they can reach it by name. Komodo's Ntfy alerter only takes a URL, so it couldn't send the `Host` header that Traefik routes by.
 - **That lets it reach Traefik without Cloudflare Access,** as every container on `ingress` can. That's accepted: the image is the owner's own, and it runs as a non-root user with a read-only filesystem, no capabilities and no volumes. It needs the internet to reach Telegram, so the network can't be an internal one.
-- **The topic is the password.** The alerter can't send a token separately, so `ALLOWED_TOPICS` is the secret `NTFY_TOPIC`, and any other topic is refused. The service doesn't log topics.
+- **What a compromised copy could reach:** Traefik's dashboard, which has no login of its own, and the other routes without the Access login. Komodo Core on port 9120 and Grafana on port 3000 directly, which have their own logins. The internet, and probably the home network. It also holds the bot token and the topic.
+- **A push to its repo's `main` gets here without review,** as a new digest that Renovate merges. So that branch needs the same ruleset as a first-party app's (see "First-party app repos" in SETUP.md).
+- **The topic is the password.** The alerter can't send a token separately, so `ALLOWED_TOPICS` is the secret `NTFY_TOPIC`, and any other topic is refused. The service doesn't log topics. Alerts no longer take the topic off the server, and knowing it only lets something on the server send messages, not read them.
 - **The image is pinned by digest,** because it has no version tags, only `latest` and one for each commit. Renovate merges new digests like other digest updates, without waiting a day, because it has no release dates for GHCR images. CI doesn't start this stack, so a broken image would only show once deployed.
-- **It can't report its own failure.** It runs on the server it reports on, so if it, the server or the internet connection is down, no alert arrives.
+- **It can't report its own failure.** It runs on the server it reports on, so if it, the server or the internet connection is down, no alert arrives. With ntfy.sh, only the last two mattered. A broken image stops every alert, and only Komodo's UI shows it.
+- **Telegram sees the alerts, not ntfy.sh.** Bot messages aren't end-to-end encrypted, and they stay in the chat's history. They name the apps, and Komodo's link to its URL, so they show the domain. That's accepted.
+- **All alerts go to one chat,** whichever service sent them.
+- **Komodo gives up on a request before the service does.** From Komodo v2.4.0's source, it waits 10 seconds and doesn't retry a timeout, though it does retry an error reply twice. The service keeps trying Telegram for up to 25. So when Telegram is slow, Komodo can log a failed send for a message that still arrives.
 - **It only logs when it is used,** so it is in the silence alert's quiet pattern.
