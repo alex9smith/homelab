@@ -1,0 +1,26 @@
+# Accepts ntfy messages from the other services on this server and forwards them to Telegram.
+# Internal only: never give it a published port, a Traefik route or a hostname. Containers on the ingress network reach
+# it at http://ntfy-to-telegram:8080/<topic>, and nothing outside the server should (see docs/DECISIONS.md).
+
+services:
+  ntfy-to-telegram:
+    # The digest pins the version, because the image has no version tags. Renovate updates it.
+    image: ghcr.io/alex9smith/ntfy-to-telegram:latest@sha256:b982b3d84dd24d12e40ea467bc8cde45d74483f3124dbada72d056f1ce167425
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    restart: unless-stopped
+    networks:
+      - ingress
+    environment:
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:?}
+      TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:?}
+      # The topic works as a password: messages to any other are refused.
+      ALLOWED_TOPICS: ${NTFY_TOPIC:?}
+
+networks:
+  # Created by the komodo stack.
+  ingress:
+    external: true

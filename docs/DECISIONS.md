@@ -274,7 +274,7 @@ Traefik joins every app's network, so a compromised app container could have cal
 
 - **It checks the address that connects,** not `X-Forwarded-For`, which a container can set to anything. cloudflared and Komodo Core connect from the `ingress` network, so visitors and the HTTP jobs aren't affected.
 - **It fails closed.** If the middleware's file is missing, Traefik disables the routes instead of opening them.
-- **It doesn't protect against the containers on `ingress` itself:** cloudflared, whoami, Grafana and Komodo Core. An app can still be reached by the other containers in its own stack.
+- **It doesn't protect against the containers on `ingress` itself:** cloudflared, whoami, Grafana, Komodo Core and `ntfy-to-telegram`. An app can still be reached by the other containers in its own stack.
 - **It relies on Docker keeping bridge networks apart,** so that a container on an app's network can't connect from an `ingress` address.
 - **It only covers HTTP on `web`.** `scripts/check-config.py` fails if Traefik's config has another entry point, or a TCP or UDP route, which the allowlist doesn't check.
 - **The subnet is in three files,** which `scripts/check-config.py` compares.
@@ -318,3 +318,14 @@ Its healthcheck writes to nginx's access log every 30 seconds, so it isn't in th
 - **Deploys don't start it,** because it is in the `jobs` profile. `docker compose run` starts a service that it names, even if its profile is off, and `RunStackService` uses that command, after pulling the repo.
 - **It doesn't make the stack unhealthy.** From Komodo v2.4.0's source, a deploy records only the services in `docker compose config`, which leaves out inactive profiles. A service that was never deployed is listed on the stack's page, but doesn't count towards its state. Until the first successful deploy, every service in the file counts. On the server, the stack shows as healthy while `calendar-sync` isn't running.
 - **It runs at 00:32,** before the nightly backups, and between two runs of `cd-poll`. Komodo doesn't treat a stack as busy during a `RunStackService`, so it wouldn't refuse either one, but both pull the same clone of the app's repo.
+
+## 2026-12-30: `ntfy-to-telegram` is an internal core stack
+
+It accepts messages like ntfy does and forwards them to Telegram, and will replace ntfy.sh for alerts (D12). It is only for services on this server to send notifications, and **must not be reachable from outside**: don't give it a published port, a Traefik route or a hostname, even for a test. The tunnel only forwards to Traefik, which only routes what is in its own files, so without a route there is no way in. `scripts/check-config.py` refuses a published port, but wouldn't refuse a route.
+
+- **It is on `ingress`, not behind Traefik like an app.** Komodo Core and Grafana are both on that network, so they can reach it by name. Komodo's Ntfy alerter only takes a URL, so it couldn't send the `Host` header that Traefik routes by.
+- **That lets it reach Traefik without Cloudflare Access,** as every container on `ingress` can. That's accepted: the image is the owner's own, and it runs as a non-root user with a read-only filesystem, no capabilities and no volumes. It needs the internet to reach Telegram, so the network can't be an internal one.
+- **The topic is the password.** The alerter can't send a token separately, so `ALLOWED_TOPICS` is the secret `NTFY_TOPIC`, and any other topic is refused. The service doesn't log topics.
+- **The image is pinned by digest,** because it has no version tags, only `latest` and one for each commit. Renovate merges new digests like other digest updates, without waiting a day, because it has no release dates for GHCR images. CI doesn't start this stack, so a broken image would only show once deployed.
+- **It can't report its own failure.** It runs on the server it reports on, so if it, the server or the internet connection is down, no alert arrives.
+- **It only logs when it is used,** so it is in the silence alert's quiet pattern.

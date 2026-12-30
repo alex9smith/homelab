@@ -79,3 +79,23 @@ DOMAIN = [[DOMAIN]]
 GRAFANA_ADMIN_PASSWORD = [[GRAFANA_ADMIN_PASSWORD]]
 NTFY_TOPIC = [[NTFY_TOPIC]]
 """
+
+# Internal only, so it has no route in stacks/ingress (see docs/DECISIONS.md).
+[[stack]]
+name = "ntfy-to-telegram"
+deploy = true
+tags = ["core"]
+[stack.config]
+server = "home"
+git_provider = "github.com"
+git_account = "alex9smith"
+repo = "alex9smith/homelab"
+branch = "main"
+run_directory = "stacks/ntfy-to-telegram"
+file_paths = ["compose.yaml"]
+webhook_enabled = false
+environment = """
+TELEGRAM_BOT_TOKEN = [[TELEGRAM_BOT_TOKEN]]
+TELEGRAM_CHAT_ID = [[TELEGRAM_CHAT_ID]]
+NTFY_TOPIC = [[NTFY_TOPIC]]
+"""

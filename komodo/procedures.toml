@@ -51,7 +51,7 @@ name = "Redeploy changed homelab stacks"
 executions = [
   # Every stack whose compose file is in this repo, except komodo, which Komodo can't redeploy, and job-* stacks,
   # which only run from their Procedures (see docs/DECISIONS.md).
-  { execution.type = "BatchDeployStackIfChanged", execution.params.pattern = "ingress, observability, nginx, linkwarden, bentopdf" },
+  { execution.type = "BatchDeployStackIfChanged", execution.params.pattern = "ingress, observability, ntfy-to-telegram, nginx, linkwarden, bentopdf" },
 ]
 
 # Nightly backups (see "Backups" in docs/SETUP.md and docs/RESTORE.md). Both run before Renovate's 02:00 to 06:00

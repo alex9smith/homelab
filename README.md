@@ -15,16 +15,17 @@ This repo is public. Secrets, the domain, email addresses, subdomains and other 
 
 The stacks:
 
-| Stack            | Services                               | Deployed by                             |
-| ---------------- | -------------------------------------- | --------------------------------------- |
-| `komodo`         | core, periphery, ferretdb, postgres    | By hand, with `docker compose`          |
-| `ingress`        | cloudflared, traefik, whoami           | `homelab-deploy`                        |
-| `observability`  | socket-proxy, alloy, loki, grafana     | `homelab-deploy`                        |
-| `nginx`          | web, an example third-party app        | `homelab-deploy`                        |
-| `linkwarden`     | linkwarden, postgres, meilisearch      | `homelab-deploy`                        |
-| `bentopdf`       | bentopdf                               | `homelab-deploy`                        |
-| `job-hello`      | hello, an example container job        | Never: its Procedure runs it once a day |
-| `recipe-manager` | web, postgres, calendar-sync (its job) | `cd-poll`                               |
+| Stack              | Services                                         | Deployed by                             |
+| ------------------ | ------------------------------------------------ | --------------------------------------- |
+| `komodo`           | core, periphery, ferretdb, postgres              | By hand, with `docker compose`          |
+| `ingress`          | cloudflared, traefik, whoami                     | `homelab-deploy`                        |
+| `observability`    | socket-proxy, alloy, loki, grafana               | `homelab-deploy`                        |
+| `ntfy-to-telegram` | ntfy-to-telegram, internal only and not used yet | `homelab-deploy`                        |
+| `nginx`            | web, an example third-party app                  | `homelab-deploy`                        |
+| `linkwarden`       | linkwarden, postgres, meilisearch                | `homelab-deploy`                        |
+| `bentopdf`         | bentopdf                                         | `homelab-deploy`                        |
+| `job-hello`        | hello, an example container job                  | Never: its Procedure runs it once a day |
+| `recipe-manager`   | web, postgres, calendar-sync (its job)           | `cd-poll`                               |
 
 ## Where things live
 
