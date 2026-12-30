@@ -6,7 +6,7 @@ Runs in CI. Run it locally with Python 3.11 or newer and Docker Compose, but not
 - Everything it creates has a random name starting with homelab-test-, and is removed at the end.
 - cloudflared isn't started, and every variable from Komodo gets a dummy value.
 - Every network is internal, except one that only Traefik joins, so nothing else can reach the internet. An alert
-  can't reach ntfy, whatever the rules do. Every request below goes through Traefik.
+  can't be delivered, whatever the rules do. Every request below goes through Traefik.
 - Docker picks the networks' subnets, so they can't clash with a real one. In the copy of Traefik's config, they replace
   the real ingress network's subnet.
 """

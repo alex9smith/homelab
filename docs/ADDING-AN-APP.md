@@ -134,7 +134,7 @@ If the repo is private, also check that the GitHub token on Komodo's git account
    ```
 
 3. Create the secret variables in Komodo, as in section 2.
-4. In `komodo/procedures.toml`, add the stack name to the pattern in `homelab-stacks`, such as `"ingress, observability, nginx, my-app"`. Otherwise later changes to its compose file aren't deployed.
+4. In `komodo/procedures.toml`, add the stack name to the pattern in `homelab-stacks`, such as `"ingress, ..., my-app"`. Otherwise later changes to its compose file aren't deployed.
 5. Add the name to the reserved list in `terraform/cloudflare/variables.tf`, as in section 2.
 6. Commit and push. Once the checks pass, `homelab-deploy` deploys the app. Check that its stack is healthy in Komodo.
 
@@ -231,7 +231,7 @@ Every stack gets the same alerts, with no change here (see [Alerts](SETUP.md#ale
 
 - Komodo alerts when the app's stack stops or restarts outside a deploy, or a container with a healthcheck fails it.
 - Grafana alerts when the app logs more than 50 error lines in 5 minutes. It counts lines whose level is `error`, `critical` or `fatal`, from a JSON `level` field or the text of the line, and pino-style numeric levels `50` and `60`.
-- Grafana also alerts when the app has logged nothing for 30 minutes. An app that only logs when someone uses it, such as one that only writes an access log, would set this off every night. Add it to the pattern that leaves out `ingress` and `nginx` in `stacks/observability/grafana/provisioning/alerting/rules.yaml`, such as `app!~"job-.+|ingress|nginx|my-app"`. Komodo still alerts if its containers stop.
+- Grafana also alerts when the app has logged nothing for 30 minutes. An app that only logs when someone uses it, such as one that only writes an access log, would set this off every night. Add it to the pattern that leaves out `ingress` and `nginx` in `stacks/observability/grafana/provisioning/alerting/rules.yaml`, such as `app!~"job-.+|...|my-app"`. Komodo still alerts if its containers stop.
 
 ## Changing the app
 

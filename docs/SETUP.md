@@ -37,11 +37,11 @@ Do these in order. Each step links to its section below, and the [handover check
 
 1. On your own machine, clone this repo and set up the [public guard](#public-guard), before you commit anything.
 2. [Set up Cloudflare](#setting-up-cloudflare) with Terraform, from your own machine.
-3. Make the ntfy topic, add it to `.public-guard` and subscribe to it on your phone: steps 1, 2 and 4 of [setting up alerts](#setting-up-alerts). Komodo needs the topic in step 9 of setting up Komodo.
+3. Make the ntfy topic, and add it to `.public-guard`: steps 1 and 2 of [setting up alerts](#setting-up-alerts). Get a Telegram bot token and chat ID: step 1 of [forwarding to Telegram](#forwarding-to-telegram). Komodo needs all three in step 9 of setting up Komodo.
 4. On the server, [set up Komodo](#setting-up-komodo). Its first sync deploys `ingress`, `observability`, `ntfy-to-telegram` and the apps in `komodo/apps/`, and adds the jobs, backups and alerter.
 5. [Set up deploying from GitHub](#deploying-from-github), including the Renovate app.
 6. [Protect the repo](#protecting-the-repo) with GitHub's rulesets and Actions settings.
-7. Finish [setting up alerts](#setting-up-alerts), from step 5.
+7. Finish [setting up alerts](#setting-up-alerts), from step 4.
 8. [Set up backups](#setting-up-backups), and test a restore.
 9. Check the [scheduled jobs](#scheduled-jobs) after their first runs, and test their failure alert.
 10. Work through the [handover checklist](#handover-checklist), including the acceptance checks.
@@ -292,7 +292,7 @@ Do this once, after [setting up Komodo](#setting-up-komodo):
 5. In the Actions tab, run the `validate` workflow on `main`. Its `deploy` job passes, and in Komodo, `homelab-deploy` has a new run by `homelab-ci` that finished without errors.
 6. Install the [Renovate GitHub app](https://github.com/apps/renovate), and give it access to this repo only. It reads `renovate.json` and opens a Dependency Dashboard issue that lists the updates it has found.
 
-Renovate merges most minor, patch and digest updates between 02:00 and 06:00, once the version is at least a day old and the checks pass on its branch. It opens a pull request instead for most major updates, and for images and tools that need more care. The `packageRules` in `renovate.json` say which those are, and why. As well as the compose files, it updates the images pinned by tag and digest in `scripts/backup/lib.sh` and in the commands in this file and `docs/RESTORE.md`. Merging a pull request deploys the update, except for:
+Renovate merges most minor, patch and digest updates between 02:00 and 06:00, once the version is at least a day old and the checks pass on its branch. The `ntfy-to-telegram` image doesn't wait for the day. Renovate opens a pull request instead for most major updates, and for images and tools that need more care. The `packageRules` in `renovate.json` say which those are, and why. As well as the compose files, it updates the images pinned by tag and digest in `scripts/backup/lib.sh` and in the commands in this file and `docs/RESTORE.md`. Merging a pull request deploys the update, except for:
 
 - Komodo and FerretDB, which you apply as in [Updating Komodo](#updating-komodo).
 - The Terraform provider, because CI validates the Terraform files but never applies them. Pull the merged change, then run `terraform init -upgrade` and `terraform apply` in `terraform/cloudflare/`. Commit `.terraform.lock.hcl` if it changed.
@@ -362,16 +362,20 @@ Only `main` reaches the server. Check these once:
 
 A push to a first-party app's `main` deploys within 5 minutes, without any review here, so protect its `main` too: in the app repo, create the `main: no force pushes` ruleset as above. If anyone else, or any bot, can push to the repo, also create `main: who can push`, with yourself and anything that should push on the bypass list. GitHub's Free plan only enforces rulesets on public repos, so a private app repo needs a paid plan for this.
 
+Do the same for `ntfy-to-telegram`'s repo. It isn't an app, but a push to its `main` publishes an image, and Renovate merges that here overnight without review.
+
 ## Alerts
 
-Alerts go to a topic on [ntfy.sh](https://ntfy.sh), from two places:
+Alerts arrive in one Telegram chat. The internal `ntfy-to-telegram` service forwards them there (see [Forwarding to Telegram](#forwarding-to-telegram)), from two places:
 
 - **Komodo's `ntfy` alerter**, in `komodo/alerters.toml`. It sends when a stack stops, crashes or restarts outside a deploy, a container fails its healthcheck, a Procedure or Action fails, Komodo loses the server or Docker on it, or memory or a disk is too full. Deploys and syncs run in Procedures (`homelab-deploy`, `cd-poll`), so a failed deploy or sync arrives as a failed Procedure, like a failed job or backup. A deploy or sync you start from Komodo's UI and that fails doesn't alert: its page shows the failure.
 - **Grafana's `ntfy` contact point**, in `stacks/observability/grafana/provisioning/alerting/notifications.yaml`. It sends Grafana's alert rules: an app logging more than 50 error lines in 5 minutes, or an app that has logged nothing for 30 minutes. When a rule can't query Loki, it sends `DatasourceError` and the rule's title instead, so a Loki outage doesn't look like an app's problem.
 
 Komodo's thresholds are in `komodo/server.toml`: memory at 90% and 95%, and each disk at 85% and 95%. Komodo checks the disk Docker runs on and the disks holding `/srv/data` and `/srv/backups`. CPU alerts show in Komodo's UI only.
 
-The topic is the only thing that keeps the alerts private: anyone who knows it can read them, and they name the apps and link to Komodo's URL. So it is a long random name, kept in the `NTFY_TOPIC` secret variable in Komodo and never in this repo.
+**No alert arrives while the service, the server or its internet connection is down.** Nothing outside the server watches it.
+
+Telegram can read the alerts, which name the apps and link to Komodo's URL, so it sees the domain. The topic works as the service's password, and never leaves the server. Someone who learned it couldn't read any alerts, and could only send you messages from the server itself. It is still a long random name, kept in the `NTFY_TOPIC` secret variable in Komodo and never in this repo.
 
 ### Setting up alerts
 
@@ -381,15 +385,15 @@ The topic is the only thing that keeps the alerts private: anyone who knows it c
    openssl rand -hex 24
    ```
 
-   A topic you choose yourself must be 1 to 64 characters from `A-Z`, `a-z`, `0-9`, `_` and `-` only. Those are the characters ntfy accepts, and they also keep out `{{`, which would break Grafana's templating of the URL.
+   A topic you choose yourself must be 1 to 64 characters from `A-Z`, `a-z`, `0-9`, `_` and `-` only. Those are the characters the service accepts, and they also keep out `{{`, which would break Grafana's templating of the URL.
 
 2. Add it to `.public-guard` in your clone, so the [public guard](#public-guard) stops it from being committed.
 3. In Komodo, under Settings > Variables, create `NTFY_TOPIC` with the topic as its value, and turn on Secret.
-4. In the ntfy app on your phone, subscribe to the topic on the `ntfy.sh` server.
+4. Do the steps in [forwarding to Telegram](#forwarding-to-telegram), including its test.
 5. Check that the push that added alerts has deployed: the Alerters page in Komodo lists `ntfy`. If it doesn't, run `homelab-deploy`.
-6. Deploy the `observability` stack from its page in Komodo. Grafana reads the topic only when it starts, so do this whenever `NTFY_TOPIC` changes. Komodo's alerter reads it each time it sends.
+6. Deploy the `observability` stack from its page in Komodo. Grafana and `ntfy-to-telegram` read the topic only when they start, so deploy both stacks whenever `NTFY_TOPIC` changes. Komodo's alerter reads it each time it sends.
 7. On the server, run `git pull` in the clone, then the command from step 3 of [setting up Komodo](#setting-up-komodo). This restarts Komodo with the data and backup disks in its disk checks. On a server set up after alerts were added to this repo, Komodo already has them, and the command changes nothing.
-8. In Komodo, open Alerters > `ntfy` and run Test Alerter. A notification arrives.
+8. In Komodo, open Alerters > `ntfy` and run Test Alerter. A message arrives in Telegram.
 9. In Grafana, open Alerting > Contact points. `ntfy` is listed, with a webhook integration. It is provisioned from the file, so it can't be changed in Grafana. The [Grafana test below](#testing-alerts) sends a real alert through it.
 10. Grafana no longer downloads plugins when it starts, and uses the versions in its image. Before this, it may have downloaded newer ones into its data volume, which would stay in use. This stops Grafana, lists them and removes them, then starts it again. Komodo sends an alert when Grafana stops, and another when it starts:
 
@@ -403,7 +407,7 @@ The topic is the only thing that keeps the alerts private: anyone who knows it c
 
 ### Testing alerts
 
-The jobs and backups each have a test of their failure alert, which now also checks ntfy:
+The jobs and backups each have a test of their failure alert, which also checks that alerts reach Telegram:
 
 - **Jobs (A7):** [Testing the failure alert](#testing-the-failure-alert). Each forced failure sends a notification that the Procedure failed.
 - **Backups (A8):** [Testing the backup failure alert](#testing-the-backup-failure-alert). The forced failure sends a notification that `nightly-backups` failed.
@@ -430,9 +434,9 @@ The silence alert isn't part of these tests. It fires 35 to 40 minutes after an 
 
 ### Forwarding to Telegram
 
-The `ntfy-to-telegram` stack runs [ntfy-to-telegram](https://github.com/alex9smith/ntfy-to-telegram), which accepts messages like ntfy does and forwards them to Telegram. Nothing sends to it yet: alerts still go to ntfy.sh. It is only for services on this server, so it has no port, route or hostname. Containers on the `ingress` network reach it at `http://ntfy-to-telegram:8080/<topic>`, and it refuses every topic except the one in `NTFY_TOPIC`.
+The `ntfy-to-telegram` stack runs [ntfy-to-telegram](https://github.com/alex9smith/ntfy-to-telegram), which accepts messages like ntfy does and forwards them to Telegram. Komodo's alerter and Grafana's contact point send to it. It is only for services on this server, so it has no port, route or hostname. Containers on the `ingress` network reach it at `http://ntfy-to-telegram:8080/<topic>`, and it refuses every topic except the one in `NTFY_TOPIC`.
 
-1. If you don't have a bot token and chat ID, get them as in steps 1 and 2 of [its README](https://github.com/alex9smith/ntfy-to-telegram#running-it). Keep them in a password manager, and add both to `.public-guard` in your clone.
+1. If you don't have a bot token and chat ID, get them as in steps 1 and 2 of [its README](https://github.com/alex9smith/ntfy-to-telegram#running-it). Use a private browser window for step 2, because the address contains the token and would stay in the browser's history. Keep them in a password manager, and add both to `.public-guard` in your clone.
 2. In Komodo, under Settings > Variables, create `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID`, and turn on Secret for both. Do this before you push the commit that adds the stack, because Komodo leaves a missing variable as written. `NTFY_TOPIC` has to exist too, from [setting up alerts](#setting-up-alerts).
 3. Push, and check in Komodo that the `ntfy-to-telegram` stack is running and healthy.
 4. On the server, send a test message from a throwaway container on the `ingress` network. The service's own image has no shell or curl. Paste the topic when it asks. It isn't shown, and doesn't go in the shell history:
@@ -447,14 +451,16 @@ The service reads these variables only when it starts, so deploy the stack from 
 
 ### Replacing ntfy
 
-The ntfy server's URL is written in exactly two places, which also fill in the topic. To move to another service, change both:
+The URL that alerts are sent to is written in exactly two places, which also fill in the topic. To move to another service, change both:
 
 | Where                                                                   | What                                                                                                                                                                                          |
 | ----------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `komodo/alerters.toml`                                                  | The `ntfy` alerter: `endpoint.type` and `endpoint.params.url`, which is `https://ntfy.sh/[[NTFY_TOPIC]]`. Komodo also has Slack, Discord, Pushover and Custom (a JSON webhook) endpoint types |
-| `stacks/observability/grafana/provisioning/alerting/notifications.yaml` | The `ntfy` contact point: its `type`, and `settings`, whose `url` is `https://ntfy.sh/$NTFY_TOPIC`. The `ntfy` templates there write ntfy's plain-text message                                |
+| `komodo/alerters.toml`                                                  | The `ntfy` alerter: `endpoint.type` and `endpoint.params.url`, which is `http://ntfy-to-telegram:8080/[[NTFY_TOPIC]]`. Komodo also has Slack, Discord, Pushover and Custom (a JSON webhook) endpoint types |
+| `stacks/observability/grafana/provisioning/alerting/notifications.yaml` | The `ntfy` contact point: its `type`, and `settings`, whose `url` is `http://ntfy-to-telegram:8080/$NTFY_TOPIC`. The `ntfy` templates there write ntfy's plain-text message                                |
 
 The topic itself is the `NTFY_TOPIC` secret variable in Komodo. The observability Stack passes it to Grafana as an environment variable, in `komodo/stacks-core.toml` and `stacks/observability/compose.yaml`. A new service's secret, such as a webhook URL or token, can replace it the same way. If the new contact point has another name, change `receiver` in the policy in `notifications.yaml` too, and add the old one's `uid`, `ntfy`, to a `deleteContactPoints` list there, or Grafana keeps it.
+
+To go back to ntfy.sh, revert the commit that changed both URLs to `ntfy-to-telegram`, push, and subscribe to the topic on the `ntfy.sh` server in the ntfy app on your phone. Anyone who knows the topic can then read the alerts.
 
 ## Backups
 
@@ -499,7 +505,7 @@ One variable makes every dump fail, without changing this repo. The `homelab-scr
 
 1. In Komodo, under Settings > Variables, create `BACKUP_FORCE_FAIL` with the value `true`. It doesn't need to be secret.
 2. Run the `nightly-backups` Procedure. It fails, and its log says each dump failed on purpose. No backup file is written or changed.
-3. Check that an ntfy notification arrived saying the Procedure failed. Komodo sends these through its `ntfy` alerter (see [Alerts](#alerts)).
+3. Check that a message arrived in Telegram saying the Procedure failed. Komodo sends these through its `ntfy` alerter (see [Alerts](#alerts)).
 4. To test the empty-file check too, set the variable to `empty` and run it again. It fails, saying each dump is empty.
 5. Delete `BACKUP_FORCE_FAIL`, or set it to `false`, and run `nightly-backups` again. It finishes without errors.
 
@@ -525,7 +531,7 @@ One variable makes both examples fail, without changing this repo. Each job read
 
 1. In Komodo, under Settings > Variables, create `JOBS_FORCE_FAIL` with the value `true`. It doesn't need to be secret.
 2. Run the `nginx-request` and `job-hello` Procedures from their pages. Both fail, and their logs say they failed on purpose.
-3. Check that an ntfy notification arrived for each, saying the Procedure failed. Komodo sends these through its `ntfy` alerter (see [Alerts](#alerts)).
+3. Check that a message arrived in Telegram for each, saying the Procedure failed. Komodo sends these through its `ntfy` alerter (see [Alerts](#alerts)).
 4. Delete `JOBS_FORCE_FAIL`, or set it to `false`, and run both Procedures again. Both finish without errors.
 
 While the variable is `true`, every scheduled run fails and alerts too.
@@ -687,7 +693,7 @@ Setup:
 - [ ] `cd-poll`, step 14: it runs by hand without errors.
 - [ ] [Deploying from GitHub](#deploying-from-github), steps 1 to 6: Terraform applied again, `homelab-ci` created with Execute on `homelab-deploy` only, the `production` environment limited to `main` with its secrets, a `deploy` run that passes, and the Renovate app installed on this repo only.
 - [ ] [Protecting the repo](#protecting-the-repo): both `main` rulesets, approval for external contributors' workflows, and the checks under "What deploys".
-- [ ] [Alerts](#setting-up-alerts), steps 1 to 10: Test Alerter arrives on your phone, Grafana lists the `ntfy` contact point, and the dashboards show logs with Grafana's bundled Loki datasource.
+- [ ] [Alerts](#setting-up-alerts), steps 1 to 10: Test Alerter arrives in Telegram, Grafana lists the `ntfy` contact point, and the dashboards show logs with Grafana's bundled Loki datasource.
 - [ ] [Forwarding to Telegram](#forwarding-to-telegram), steps 1 to 4: the test message arrives in Telegram.
 - [ ] [Backups](#setting-up-backups), steps 1 to 4: `/srv/backups` is readable by root only, and both backup Procedures run without errors.
 - [ ] A reminder to renew the Access service token and `homelab-ci`'s API key before they expire, a year after they were made.
@@ -700,7 +706,7 @@ Acceptance checks:
 - [ ] **A4**: a major update opens a pull request and deploys nothing until it is merged.
 - [ ] **A5**: reverting Renovate's commit deploys the previous version.
 - [ ] **A6**: a core image update, such as Grafana's, merges itself and deploys, and FerretDB updates open a pull request.
-- [ ] **A7**: both jobs run on schedule, and a forced failure of each sends an ntfy alert. See [testing the failure alert](#testing-the-failure-alert).
+- [ ] **A7**: both jobs run on schedule, and a forced failure of each sends an alert to Telegram. See [testing the failure alert](#testing-the-failure-alert).
 - [ ] **A8**: `nightly-backups` makes non-empty files, plus Komodo's own backup, and a forced failure alerts. See [setting up backups](#setting-up-backups) and [testing the backup failure alert](#testing-the-backup-failure-alert).
 - [ ] **A9**: stopping nginx's container sends a Komodo alert, and an app logging errors sends a Grafana alert. See [testing alerts](#testing-alerts).
 - [ ] **A10**: a Postgres dump restores into a throwaway container. See [testing a restore](RESTORE.md#testing-a-restore-a10).
@@ -709,6 +715,6 @@ Acceptance checks:
 
 Later:
 
-- [ ] Protect `main` in each first-party app repo, as in [first-party app repos](#first-party-app-repos).
+- [ ] Protect `main` in `ntfy-to-telegram`'s repo and each first-party app repo, as in [first-party app repos](#first-party-app-repos).
 - [ ] Check A1 and A2 with `recipe-manager`, the first first-party app.
 - [ ] When a first-party app with private images is first added: add the GHCR registry account.

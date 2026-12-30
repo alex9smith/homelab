@@ -1,7 +1,8 @@
 apiVersion: 1
 
-# Where Grafana's alerts go. This file is one of the two places the ntfy URL is defined. The other is Komodo's
-# alerter, and "Replacing ntfy" in docs/SETUP.md lists both.
+# Sends Grafana's alerts to the ntfy-to-telegram stack, which accepts ntfy messages and forwards them to Telegram. This
+# is one of the two places its URL is defined. The other is Komodo's alerter, and "Replacing ntfy" in docs/SETUP.md
+# lists both.
 #
 # The topic comes from Grafana's NTFY_TOPIC environment variable, which the observability Stack sets from the
 # NTFY_TOPIC secret variable in Komodo, so it is never in this repo. Grafana replaces $NAME with the environment
@@ -34,7 +35,7 @@ contactPoints:
       - uid: ntfy
         type: webhook
         settings:
-          url: https://ntfy.sh/$NTFY_TOPIC
+          url: http://ntfy-to-telegram:8080/$NTFY_TOPIC
           httpMethod: POST
           headers:
             Content-Type: "text/plain; charset=utf-8"
@@ -42,7 +43,7 @@ contactPoints:
           payload:
             template: '{{ template "ntfy.message" . }}'
 
-# Sends every alert to ntfy, one notification per rule and app. This replaces Grafana's default policy.
+# Sends every alert to the contact point above, one notification per rule and app. This replaces Grafana's default policy.
 policies:
   - orgId: 1
     receiver: ntfy
