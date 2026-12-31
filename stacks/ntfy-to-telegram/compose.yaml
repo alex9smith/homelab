@@ -5,7 +5,7 @@
 services:
   ntfy-to-telegram:
     # The digest pins the version, because the image has no version tags. Renovate updates it.
-    image: ghcr.io/alex9smith/ntfy-to-telegram:latest@sha256:b982b3d84dd24d12e40ea467bc8cde45d74483f3124dbada72d056f1ce167425
+    image: ghcr.io/alex9smith/ntfy-to-telegram:latest@sha256:ba7fdc98fe313bdf102523df225158ca6bc408c3c6349df870c8dd461e7539aa
     cap_drop:
       - ALL
     security_opt:
