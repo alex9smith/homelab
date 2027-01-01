@@ -1,0 +1,30 @@
+# Fitness tracker, a first-party app with its compose file and image in its own repo. The image is public.
+# Its name is also in the cd-poll pattern in komodo/procedures.toml, which deploys new images and compose changes.
+[[stack]]
+name = "fitness-tracker"
+deploy = true
+tags = ["own"]
+[stack.config]
+server = "home"
+git_provider = "github.com"
+git_account = "alex9smith"
+repo = "alex9smith/fitness-tracker"
+branch = "main"
+file_paths = ["compose.yml"]
+webhook_enabled = false
+# To roll back, add a line such as: IMAGE_TAG = sha-1a2b3c4
+#
+# Create all four variables before the first deploy, because Postgres keeps the password it first starts with.
+# DB_PASSWORD goes into a URL, so make it with openssl rand -hex 32.
+# SECRET_KEY encrypts people's Garmin keys in the database. Make it the same way, and keep it in a password manager too:
+# without it, a restored database still works, but people have to add their Garmin keys again.
+# ACCESS_TEAM_DOMAIN is the Zero Trust team's hostname, ending in .cloudflareaccess.com, without https://.
+# ACCESS_AUD is the homelab Access application's AUD tag, from terraform output -raw homelab_access_aud. The app only
+# accepts Access tokens issued for it, and reads the user's email address from them.
+environment = """
+DATA_DIR = /srv/data/fitness-tracker
+DB_PASSWORD = [[FITNESS_TRACKER_DB_PASSWORD]]
+SECRET_KEY = [[FITNESS_TRACKER_SECRET_KEY]]
+ACCESS_TEAM_DOMAIN = [[FITNESS_TRACKER_ACCESS_TEAM_DOMAIN]]
+ACCESS_AUD = [[FITNESS_TRACKER_ACCESS_AUD]]
+"""
