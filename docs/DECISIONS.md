@@ -293,7 +293,7 @@ Traefik joins every app's network, so a compromised app container could have cal
 
 ## 2026-12-29: Linkwarden has no Cloudflare Access login
 
-The plan (D11) puts every service behind Cloudflare Access. The owner chose to leave Linkwarden out, because its browser extension and phone app can't pass the Access login. `links` has its own Bypass application, from `apps_without_access` in `terraform/cloudflare/variables.tf`. Every other app is still behind the wildcard application, and that list refuses wildcards, the core services, nginx and Recipe Manager. Updated 2026-12-31: it refuses Task Planner too.
+The plan (D11) puts every service behind Cloudflare Access. The owner chose to leave Linkwarden out, because its browser extension and phone app can't pass the Access login. `links` has its own Bypass application, from `apps_without_access` in `terraform/cloudflare/variables.tf`. Every other app is still behind the wildcard application, and that list refuses wildcards, the core services, nginx and Recipe Manager.
 
 - **Linkwarden's own login is the only barrier,** so every account needs a long, unique password, and sign-ups stay off.
 - **Its security updates need merging quickly.** Renovate opens them as pull requests, which don't merge themselves.
@@ -336,16 +336,3 @@ It accepts messages like ntfy does and forwards them to Telegram, and replaces n
 - **All alerts go to one chat,** whichever service sent them.
 - **Komodo gives up on a request before the service does.** From Komodo v2.4.0's source, it waits 10 seconds and doesn't retry a timeout, though it does retry an error reply twice. The service keeps trying Telegram for up to 25. So when Telegram is slow, Komodo can log a failed send for a message that still arrives.
 - **It only logs when it is used,** so it is in the silence alert's quiet pattern.
-
-## 2026-12-31: Task Planner, a first-party app whose repo belongs to someone else
-
-`task-planner` is deployed by `cd-poll` like `recipe-manager`, but its repo and image belong to another GitHub account. Its subdomain is `tasks`. Like Recipe Manager, it has no login of its own and identifies its users from the Access token, so Terraform refuses both of its names in `apps_without_access`.
-
-- **Its repo's owner can run code on this server.** A push to its `main` deploys within about 5 minutes, without any review here. A change to its `compose.yml` deploys even if its CI fails, and nothing here checks that file, so it could mount any folder or the Docker socket and take over the server. The same goes for anyone else who can push there, or who gets into one of their accounts. That is accepted, because the repo's owner is trusted.
-- **Its dependency updates merge themselves.** When its CI passes, Dependabot's npm and Docker updates merge and deploy with nobody looking at them, at any time of day, if they are clearly a patch, or a minor of version 1 or later. Anything else waits for a person. Its repo waits 3 days for new versions, but not for security fixes. The owner chose quick updates over a review. A bad dependency would run inside the app's container, which isn't root, has no capabilities, and can write only to its own data and a temporary `/tmp`. Those limits are set in the app's own repo, so they last only as long as it keeps them. Bad code could still read and change the app's data, and reach the internet, and probably the home network and the server's own ports. Recipe Manager's containers can probably reach the same.
-- **The app sees its users' Access tokens,** and they carry the same AUD tag as most other apps here (see the entry on Recipe Manager). So bad code in it could probably use a visitor's token to get past Access to those apps until the token expires. Recipe Manager and Traefik's dashboard matter most, because they have no other login. Komodo and Grafana also have their own. Its own Access application, with its own AUD tag, would prevent that. It would also be needed to let someone use this app but not the others.
-- **Only its owner can protect its `main`.** The ruleset that SETUP.md asks for has to be set up there, not here.
-- **To stop following it,** pin `IMAGE_TAG` in `komodo/apps/task-planner.toml`, which holds the image but not `compose.yml`. To hold both, take it out of the `cd-poll` pattern and set `deploy = false`, as in "Stopping the app" in ADDING-AN-APP.md. The running containers stay up until they are stopped in Komodo.
-- **It has no `git_account`.** From Komodo v2.4.0's source, a Stack without one is cloned without a token, which works for a public repo. A token would also work, but isn't needed.
-- **A bad release can lose up to a day of changes.** The app updates its database when it starts and takes no copy first, so going back may mean restoring the last nightly backup. RESTORE.md has the steps.
-- **It only logs when it starts, adds a user at their first sign-in, refuses a sign-in or has an error,** so it is in the silence alert's quiet pattern.

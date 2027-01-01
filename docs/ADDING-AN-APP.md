@@ -188,7 +188,7 @@ An app's containers can't reach other apps, or their own hostname, through Traef
 
 ### Without the Access login
 
-Only do this if something that has to use the app can't pass the Access login, such as a phone app. It makes the app public, with only its own login. Terraform refuses the core services, nginx, and Recipe Manager and Task Planner, which have no login of their own.
+Only do this if something that has to use the app can't pass the Access login, such as a phone app. It makes the app public, with only its own login. Terraform refuses the core services, nginx and Recipe Manager, which has no login of its own.
 
 1. While the app is still behind Access, check that:
    - every page and API that matters needs the app's own login, and you know what the rest shows to anyone

@@ -91,7 +91,7 @@ In the Cloudflare dashboard:
 
 1. Open Zero Trust. If it asks, choose a team name and a plan. The Free plan is enough, but still asks for payment details.
 2. In Zero Trust > Integrations > Identity providers, check whether One-time PIN is listed.
-3. In DNS > Records, list the existing subdomains that are proxied (orange cloud). Terraform never changes their records, which take priority over its wildcard record. None may be called `komodo`, `grafana`, `traefik`, `whoami`, `nginx`, `linkwarden`, `links`, `bentopdf`, `recipe-manager`, `plan`, `task-planner` or `tasks`. If there is already a record named `*`, stop and decide what to do with it, because `terraform apply` fails while it exists.
+3. In DNS > Records, list the existing subdomains that are proxied (orange cloud). Terraform never changes their records, which take priority over its wildcard record. None may be called `komodo`, `grafana`, `traefik`, `whoami`, `nginx`, `linkwarden`, `links`, `bentopdf`, `recipe-manager` or `plan`. If there is already a record named `*`, stop and decide what to do with it, because `terraform apply` fails while it exists.
 4. Create an API token with a short expiry, limited to this account and domain:
 
    | Scope   | Permission                 | Access |
@@ -142,12 +142,12 @@ Then, in a clone of this repo:
 
 These commands print the values that later steps need. Run them in `terraform/cloudflare/` on the machine where you ran `terraform apply`:
 
-| Command                                    | Used for                                                            |
-| ------------------------------------------ | ------------------------------------------------------------------- |
-| `terraform output -raw tunnel_token`       | `TUNNEL_TOKEN` in Komodo                                            |
-| `terraform output -raw ci_client_id`       | The deploy job in GitHub Actions and testing Access                 |
-| `terraform output -raw ci_client_secret`   | The same                                                            |
-| `terraform output -raw homelab_access_aud` | `RECIPE_MANAGER_ACCESS_AUD` and `TASK_PLANNER_ACCESS_AUD` in Komodo |
+| Command                                    | Used for                                            |
+| ------------------------------------------ | --------------------------------------------------- |
+| `terraform output -raw tunnel_token`       | `TUNNEL_TOKEN` in Komodo                            |
+| `terraform output -raw ci_client_id`       | The deploy job in GitHub Actions and testing Access |
+| `terraform output -raw ci_client_secret`   | The same                                            |
+| `terraform output -raw homelab_access_aud` | `RECIPE_MANAGER_ACCESS_AUD` in Komodo               |
 
 If you later delete an existing subdomain's DNS record, remove it from `existing_subdomains` and apply again. Otherwise, an app on this server that uses the same name would be public.
 
@@ -249,7 +249,7 @@ This is done by hand, once, after [setting up Cloudflare](#setting-up-cloudflare
     - In the Apps overview dashboard, the `App` dropdown lists every running stack, and choosing one shows its logs.
     - The Ingress and Platform dashboards show data. In Platform, the homelab CI and container job panels stay empty until those exist.
 
-14. Run the `cd-poll` Procedure. It finishes without errors, and deploys `recipe-manager` and `task-planner` again, which changes nothing unless an image or compose file has changed.
+14. Run the `cd-poll` Procedure. It finishes without errors, and deploys `recipe-manager` again, which changes nothing unless its image or compose file has changed.
 
 After that, change Komodo resources in `komodo/`, not in the UI. The sync overwrites UI edits. Variables and secrets are the exception, and exist only in the Komodo UI.
 
@@ -360,11 +360,9 @@ Only `main` reaches the server. Check these once:
 
 ### First-party app repos
 
-A push to a first-party app's `main` deploys within 5 minutes, without any review here, so protect its `main` too: in the app repo, create the `main: no force pushes` ruleset as above. If anyone else, or any bot, can push to the repo, also create `main: who can push`, with yourself and anything that should push on the bypass list, except in `task-planner`'s repo (see below). GitHub's Free plan only enforces rulesets on public repos, so a private app repo needs a paid plan for this.
+A push to a first-party app's `main` deploys within 5 minutes, without any review here, so protect its `main` too: in the app repo, create the `main: no force pushes` ruleset as above. If anyone else, or any bot, can push to the repo, also create `main: who can push`, with yourself and anything that should push on the bypass list. GitHub's Free plan only enforces rulesets on public repos, so a private app repo needs a paid plan for this.
 
 Do the same for `ntfy-to-telegram`'s repo. It isn't an app, but a push to its `main` publishes an image, and Renovate merges that here overnight without review.
-
-Only the owner of a repo, or an admin of it, can set these up. `task-planner`'s repo belongs to someone else, so ask them (see [docs/DECISIONS.md](DECISIONS.md)). There, only `main: no force pushes` is needed. Don't add `main: who can push`: it would stop the repo's Dependabot updates, which merge with GitHub Actions' own token, and GitHub probably doesn't let a personal account's repo exempt that.
 
 ## Alerts
 
@@ -473,7 +471,7 @@ Two Procedures back up the server every night, before Renovate's 02:00 to 06:00 
 | `komodo-database-backup` | 01:15 | Komodo's built-in backup of its own database, into a dated folder in `/srv/backups/komodo/`. Komodo keeps the newest 14                     |
 | `nightly-backups`        | 01:30 | Pulls this repo into the `homelab-scripts` Repo, whose on-pull command runs `scripts/backup/run-all.sh`. That runs every app's backup script |
 
-`run-all.sh` runs each script in `scripts/backup/` except `lib.sh`, as root in the Periphery container. Each writes `/srv/backups/<app>/<YYYY-MM-DD>_<kind>.<ext>`, and the newest 14 of each are kept. A dump that exits with an error, is empty or looks cut short counts as failed, and leaves no file. If any app fails, the Procedure fails. `linkwarden.sh` backs up Linkwarden's database and files, and `recipe-manager.sh` and `task-planner.sh` back up those apps' databases. `komodo.sh` dumps Komodo's own Postgres to prove that the postgres backup works. That dump can't restore Komodo, which is restored from its own backup instead. [docs/RESTORE.md](RESTORE.md) says how to restore each kind, and Komodo.
+`run-all.sh` runs each script in `scripts/backup/` except `lib.sh`, as root in the Periphery container. Each writes `/srv/backups/<app>/<YYYY-MM-DD>_<kind>.<ext>`, and the newest 14 of each are kept. A dump that exits with an error, is empty or looks cut short counts as failed, and leaves no file. If any app fails, the Procedure fails. `linkwarden.sh` backs up Linkwarden's database and files, and `recipe-manager.sh` backs up Recipe Manager's database. `komodo.sh` dumps Komodo's own Postgres to prove that the postgres backup works. That dump can't restore Komodo, which is restored from its own backup instead. [docs/RESTORE.md](RESTORE.md) says how to restore each kind, and Komodo.
 
 Database passwords never pass through the scripts: each dump runs inside the database's container, with the credentials in that container's environment. The backups are readable by root only. Off-site copies aren't set up yet. `run-all.sh` shows where they would go.
 

@@ -1,5 +1,5 @@
 # Task Planner, a first-party app with its compose file and image in its own repo. The repo and image are public, and
-# belong to another GitHub account, whose pushes to main deploy here without review (see docs/DECISIONS.md).
+# belong to another GitHub account, whose pushes to main deploy here without review.
 # Its name is also in the cd-poll pattern in komodo/procedures.toml, which deploys new images and compose changes.
 [[stack]]
 name = "task-planner"
