@@ -1,0 +1,12 @@
+# Fitness tracker, whose stack is called fitness-tracker.
+http:
+  routers:
+    fitness:
+      rule: Host(`fitness.{{ env "DOMAIN" }}`)
+      entryPoints: [web]
+      service: fitness
+  services:
+    fitness:
+      loadBalancer:
+        servers:
+          - url: http://fitness-tracker-web-1:8080

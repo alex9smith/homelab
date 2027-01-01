@@ -30,6 +30,7 @@ file_paths = ["compose.yaml"]
 config_files = [
   { path = "traefik/traefik.yml", services = ["traefik"], requires = "Restart" },
   { path = "traefik/dynamic/bentopdf.yml", services = ["traefik"], requires = "Restart" },
+  { path = "traefik/dynamic/fitness.yml", services = ["traefik"], requires = "Restart" },
   { path = "traefik/dynamic/grafana.yml", services = ["traefik"], requires = "Restart" },
   { path = "traefik/dynamic/ingress-only.yml", services = ["traefik"], requires = "Restart" },
   { path = "traefik/dynamic/komodo.yml", services = ["traefik"], requires = "Restart" },

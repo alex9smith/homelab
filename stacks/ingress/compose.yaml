@@ -18,6 +18,7 @@ services:
       - bentopdf_default
       - recipe-manager_default
       - task-planner_default
+      - fitness-tracker_default
     volumes:
       # Mount the directory, not the files: git replaces files when it pulls, which breaks file mounts.
       - ./traefik:/etc/traefik:ro
@@ -45,4 +46,6 @@ networks:
   recipe-manager_default:
     external: true
   task-planner_default:
+    external: true
+  fitness-tracker_default:
     external: true
