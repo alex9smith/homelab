@@ -1,0 +1,12 @@
+# Task Planner, whose stack is called task-planner.
+http:
+  routers:
+    tasks:
+      rule: Host(`tasks.{{ env "DOMAIN" }}`)
+      entryPoints: [web]
+      service: tasks
+  services:
+    tasks:
+      loadBalancer:
+        servers:
+          - url: http://task-planner-api-1:3000
