@@ -142,6 +142,28 @@ The backup is a complete database file. Put it back with the app stopped, and re
 
 3. Start the stack in Komodo, and check the app. Once it works, delete the `.before-restore` file.
 
+### Task Planner
+
+Task Planner keeps everything in `household.sqlite`, in the `task-planner_data` volume. The app runs as user 1000, not root, and needs a database that belongs to that user. The steps below write into the existing file, which keeps its owner. On a new server, let the stack start once before restoring, so that the app creates the volume and an empty database for you to replace.
+
+1. Keep the app down, as described for first-party apps under [Where the backups are](#where-the-backups-are), and stop the `task-planner` stack in Komodo.
+2. Restore the backup, then list the files. `gzip --test` comes first because a missing or damaged backup would otherwise leave an empty database, which the app starts with as if it were new. Both `household.sqlite` and `household.sqlite.before-restore` should belong to `1000 1000`, and there should be no `-wal` or `-shm` file:
+
+   ```sh
+   sudo gzip --test /srv/backups/task-planner/<date>_sqlite.db.gz &&
+     sudo gunzip -c /srv/backups/task-planner/<date>_sqlite.db.gz |
+     sudo docker run --rm -i -v task-planner_data:/data alpine:3.25.1@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e \
+       sh -c 'cp -p "/data/$1" "/data/$1.before-restore" && cat > "/data/$1" && rm -f "/data/$1-wal" "/data/$1-shm"' sh household.sqlite
+   sudo docker run --rm -v task-planner_data:/data alpine:3.25.1@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e ls -ln /data
+   ```
+
+3. Put the app's settings back and push, which starts it again. It updates an older database to its own version as it starts, but doesn't start with a database from a newer version. So when going back to an earlier image, set `IMAGE_TAG` as in [rolling back](ADDING-AN-APP.md#rolling-back), and use a backup from before the update.
+4. Check the app. Once it works, delete the old copy:
+
+   ```sh
+   sudo docker run --rm -v task-planner_data:/data alpine:3.25.1@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e rm /data/household.sqlite.before-restore
+   ```
+
 ## files
 
 The archive holds the contents of the directory or volume, with each file's owner and permissions.

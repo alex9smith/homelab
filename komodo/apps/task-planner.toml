@@ -1,0 +1,27 @@
+# Task Planner, a first-party app with its compose file and image in its own repo. The repo and image are public, and
+# belong to another GitHub account, whose pushes to main deploy here without review.
+# Its name is also in the cd-poll pattern in komodo/procedures.toml, which deploys new images and compose changes.
+[[stack]]
+name = "task-planner"
+deploy = true
+tags = ["own"]
+[stack.config]
+server = "home"
+git_provider = "github.com"
+# No git_account, because the repo is public. Komodo clones it without a token.
+repo = "ellewhitehead/task-planner"
+branch = "main"
+file_paths = ["compose.yml"]
+webhook_enabled = false
+# To roll back, add a line such as: IMAGE_TAG = sha-1a2b3c4
+#
+# Create both variables before the first deploy. The app doesn't start if the team domain's doesn't exist, but it does
+# if the AUD tag's doesn't exist or is wrong: it then looks healthy and refuses every sign-in.
+# ACCESS_TEAM_DOMAIN is the Zero Trust team's hostname, ending in .cloudflareaccess.com, without https://.
+# ACCESS_AUD is the homelab Access application's AUD tag, from terraform output -raw homelab_access_aud. The app only
+# accepts Access tokens issued for it, and reads the user's email address from them.
+environment = """
+PUBLIC_URL = https://tasks.[[DOMAIN]]
+ACCESS_TEAM_DOMAIN = [[TASK_PLANNER_ACCESS_TEAM_DOMAIN]]
+ACCESS_AUD = [[TASK_PLANNER_ACCESS_AUD]]
+"""
