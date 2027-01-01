@@ -94,7 +94,13 @@ It can't see first-party apps' compose files, which are in their own repos, so n
 3. Protect `main` with a ruleset that blocks force pushes and deletion, because a push there deploys to the server. The steps are in [first-party app repos](SETUP.md#first-party-app-repos) in SETUP.md. On GitHub's Free plan, this only works for public repos.
 4. Push, and check that the image appears under Packages on GitHub.
 
-New GHCR packages are private, even when the repo is public. Either make the package public, which can't be undone, or let Komodo log in: in Settings > Providers, add a registry account for `ghcr.io` with username `alex9smith` and a classic GitHub token with only the `read:packages` scope. GHCR doesn't accept fine-grained tokens. One account covers every app.
+Check whether the package is public. GitHub's documentation says that a new package starts private, whatever the repo is, but `task-planner`'s, in a public repo, was public from the start. This command uses no saved login, so it only works if the package is public:
+
+```sh
+DOCKER_CONFIG=$(mktemp -d) docker pull ghcr.io/<owner>/my-app:main
+```
+
+If it is private, either make it public, which can't be undone, or let Komodo log in: in Settings > Providers, add a registry account for `ghcr.io` with username `alex9smith` and a classic GitHub token with only the `read:packages` scope. GHCR doesn't accept fine-grained tokens. One account covers every app.
 
 If that account's username or token is wrong, or the Stack names an account that doesn't exist, each deploy stops at its registry login with an error, so `cd-poll` fails and alerts every 5 minutes. A GHCR outage does the same until it ends, because each run pulls the images. A container job is different: its run ignores a failed login and carries on, so it only fails if the image then can't be pulled, and it may run an older image that is already on the server.
 
@@ -103,7 +109,7 @@ If the repo is private, also check that the GitHub token on Komodo's git account
 ## 2. Deploy the app
 
 1. In Komodo, under Settings > Variables, create each secret the app needs, named `<APP>_<KEY>`, such as `MY_APP_DB_PASSWORD`, and fill in its value. Mark them as secret. Never put their values in this repo. [Each app's variables](SETUP.md#each-apps-variables) in SETUP.md shows the pattern and where each is referenced. For the app's URL, use `https://my-app.[[DOMAIN]]` in the environment, never the domain itself.
-2. Copy `komodo/apps/example-own-app.toml` to `komodo/apps/my-app.toml`, uncomment the Stack, change the names, and remove the settings the app doesn't need.
+2. Copy `komodo/apps/example-own-app.toml` to `komodo/apps/my-app.toml`, uncomment the Stack, change the names, and remove the settings the app doesn't need. If the repo is public and belongs to another GitHub account, leave out `git_account` too, as `komodo/apps/task-planner.toml` does: Komodo then clones it without a token. Its owner can run code on this server, so only add a repo whose owner you trust.
 3. In `komodo/procedures.toml`, add the stack name to the pattern in `cd-poll`, such as `"my-app, other-app"`. If this is the only first-party app so far, also set `schedule_enabled = true`.
 4. In `terraform/cloudflare/variables.tf`, add the name to the reserved list in `existing_subdomains` and to its error message. This stops it being listed as an existing subdomain by mistake, which would make the app public. You don't need to run Terraform.
 5. Commit and push. Once the checks pass, `homelab-deploy` runs the sync, which deploys the app. Check that its stack is healthy in Komodo.
@@ -182,7 +188,7 @@ An app's containers can't reach other apps, or their own hostname, through Traef
 
 ### Without the Access login
 
-Only do this if something that has to use the app can't pass the Access login, such as a phone app. It makes the app public, with only its own login. Terraform refuses the core services, nginx and Recipe Manager, which has no login of its own.
+Only do this if something that has to use the app can't pass the Access login, such as a phone app. It makes the app public, with only its own login. Terraform refuses the core services, nginx, and Recipe Manager and Task Planner, which have no login of their own.
 
 1. While the app is still behind Access, check that:
    - every page and API that matters needs the app's own login, and you know what the rest shows to anyone

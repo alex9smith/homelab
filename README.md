@@ -26,6 +26,7 @@ The stacks:
 | `bentopdf`         | bentopdf                                         | `homelab-deploy`                        |
 | `job-hello`        | hello, an example container job                  | Never: its Procedure runs it once a day |
 | `recipe-manager`   | web, postgres, calendar-sync (its job)           | `cd-poll`                               |
+| `task-planner`     | api                                              | `cd-poll`                               |
 
 ## Where things live
 
