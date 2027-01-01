@@ -17,7 +17,7 @@ output "ci_client_secret" {
 }
 
 output "homelab_access_aud" {
-  description = "AUD tag of the homelab Access application, for apps that check Access tokens. RECIPE_MANAGER_ACCESS_AUD and TASK_PLANNER_ACCESS_AUD in Komodo."
+  description = "AUD tag of the homelab Access application, for apps that check Access tokens. RECIPE_MANAGER_ACCESS_AUD, TASK_PLANNER_ACCESS_AUD and FITNESS_TRACKER_ACCESS_AUD in Komodo."
   value       = cloudflare_zero_trust_access_application.homelab.aud
   sensitive   = true
 }

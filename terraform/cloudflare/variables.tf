@@ -36,8 +36,8 @@ variable "existing_subdomains" {
 
   # A Bypass application for one of these would make that app public.
   validation {
-    condition     = length(setintersection(var.existing_subdomains, ["komodo", "grafana", "traefik", "whoami", "nginx", "linkwarden", "links", "bentopdf", "recipe-manager", "plan", "task-planner", "tasks"])) == 0
-    error_message = "komodo, grafana, traefik, whoami, nginx, linkwarden, links, bentopdf, recipe-manager, plan, task-planner and tasks are used by this server."
+    condition     = length(setintersection(var.existing_subdomains, ["komodo", "grafana", "traefik", "whoami", "nginx", "linkwarden", "links", "bentopdf", "recipe-manager", "plan", "task-planner", "tasks", "fitness-tracker", "fitness"])) == 0
+    error_message = "komodo, grafana, traefik, whoami, nginx, linkwarden, links, bentopdf, recipe-manager, plan, task-planner, tasks, fitness-tracker and fitness are used by this server."
   }
 }
 
@@ -53,11 +53,11 @@ variable "apps_without_access" {
     error_message = "Use only the part before the domain, in lower case. A wildcard would make every app public."
   }
 
-  # Recipe Manager, at plan, and Task Planner, at tasks, identify their users from the Access token, so they have no
-  # login of their own.
+  # Recipe Manager, at plan, Task Planner, at tasks, and Fitness tracker, at fitness, identify their users from the
+  # Access token, so they have no login of their own.
   validation {
-    condition     = length(setintersection(var.apps_without_access, ["komodo", "grafana", "traefik", "whoami", "nginx", "recipe-manager", "plan", "task-planner", "tasks"])) == 0
-    error_message = "komodo, grafana, traefik, whoami, nginx, recipe-manager, plan, task-planner and tasks must stay behind the Access login."
+    condition     = length(setintersection(var.apps_without_access, ["komodo", "grafana", "traefik", "whoami", "nginx", "recipe-manager", "plan", "task-planner", "tasks", "fitness-tracker", "fitness"])) == 0
+    error_message = "komodo, grafana, traefik, whoami, nginx, recipe-manager, plan, task-planner, tasks, fitness-tracker and fitness must stay behind the Access login."
   }
 }
 
